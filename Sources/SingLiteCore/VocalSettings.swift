@@ -80,7 +80,9 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 preset: .ktv,
                 outputVolume: outputVolume,
                 gainDB: gainDB,
+                noiseReduction: 0.30,
                 compressorAmount: 0.40,
+                deEssAmount: 0.30,
                 reverbAmount: 0.42,
                 echoAmount: 0.28
             )
@@ -89,7 +91,9 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 preset: .concert,
                 outputVolume: outputVolume,
                 gainDB: gainDB,
+                noiseReduction: 0.30,
                 compressorAmount: 0.45,
+                deEssAmount: 0.35,
                 reverbAmount: 0.56,
                 echoAmount: 0.36
             )
@@ -98,7 +102,9 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 preset: .studio,
                 outputVolume: outputVolume,
                 gainDB: gainDB,
+                noiseReduction: 0.35,
                 compressorAmount: 0.35,
+                deEssAmount: 0.40,
                 reverbAmount: 0.26,
                 echoAmount: 0.10
             )
@@ -107,7 +113,9 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 preset: .ballad,
                 outputVolume: outputVolume,
                 gainDB: gainDB,
+                noiseReduction: 0.30,
                 compressorAmount: 0.35,
+                deEssAmount: 0.35,
                 reverbAmount: 0.48,
                 echoAmount: 0.24
             )
@@ -116,7 +124,9 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 preset: .dry,
                 outputVolume: outputVolume,
                 gainDB: gainDB,
+                noiseReduction: 0.20,
                 compressorAmount: 0.15,
+                deEssAmount: 0.15,
                 reverbAmount: 0.0,
                 echoAmount: 0.0
             )
@@ -166,7 +176,11 @@ public struct VocalSettings: Equatable, Sendable {
     public var outputVolume: Double
     /// Pre-compressor microphone input gain in dB.
     public var gainDB: Double
+    /// Zero-latency soft downward expander noise reduction (0.0...1.0).
+    public var noiseReduction: Double
     public var compressorAmount: Double
+    /// Zero-latency 5.8 kHz split-band vocal De-Esser (0.0...1.0).
+    public var deEssAmount: Double
     public var reverbAmount: Double
     public var echoAmount: Double
 
@@ -174,14 +188,18 @@ public struct VocalSettings: Equatable, Sendable {
         preset: VocalPreset = .ktv,
         outputVolume: Double = 1.0,
         gainDB: Double = 0.0,
+        noiseReduction: Double = 0.30,
         compressorAmount: Double = 0.40,
+        deEssAmount: Double = 0.30,
         reverbAmount: Double = 0.42,
         echoAmount: Double = 0.28
     ) {
         self.preset = preset
         self.outputVolume = min(max(outputVolume, Self.minOutputVolume), Self.maxOutputVolume)
         self.gainDB = min(max(gainDB, Self.minGainDB), Self.maxGainDB)
+        self.noiseReduction = min(max(noiseReduction, 0.0), 1.0)
         self.compressorAmount = min(max(compressorAmount, 0.0), 1.0)
+        self.deEssAmount = min(max(deEssAmount, 0.0), 1.0)
         self.reverbAmount = min(max(reverbAmount, 0.0), 1.0)
         self.echoAmount = min(max(echoAmount, 0.0), 1.0)
     }
@@ -242,8 +260,16 @@ public struct VocalSettings: Equatable, Sendable {
         return "\(sign)\(String(format: "%.1f", gainDB)) dB"
     }
 
+    public var formattedNoiseReductionPercent: String {
+        "\(Int((noiseReduction * 100).rounded()))%"
+    }
+
     public var formattedCompressorPercent: String {
         "\(Int((compressorAmount * 100).rounded()))%"
+    }
+
+    public var formattedDeEssPercent: String {
+        "\(Int((deEssAmount * 100).rounded()))%"
     }
 
     public var formattedReverbPercent: String {

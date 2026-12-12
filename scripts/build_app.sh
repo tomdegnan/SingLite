@@ -6,6 +6,8 @@ APP_NAME="SingLite"
 BUNDLE_ID="com.singlite.app"
 DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
+ICONSET_DIR="$ROOT_DIR/.build/AppIcon.iconset"
+ICNS_PATH="$ROOT_DIR/Resources/AppIcon.icns"
 
 echo "Building $APP_NAME (release)..."
 cd "$ROOT_DIR"
@@ -17,12 +19,22 @@ if [[ ! -f "$BIN_PATH" ]]; then
   exit 1
 fi
 
+if [[ ! -f "$ICNS_PATH" ]]; then
+  echo "Generating native AppIcon.icns..."
+  mkdir -p "$ROOT_DIR/Resources"
+  rm -rf "$ICONSET_DIR"
+  swift "$ROOT_DIR/scripts/generate_icon.swift" "$ICONSET_DIR"
+  iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
+  rm -rf "$ICONSET_DIR"
+fi
+
 echo "Packaging $APP_BUNDLE..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+cp "$ICNS_PATH" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -33,6 +45,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <string>zh_CN</string>
     <key>CFBundleExecutable</key>
     <string>$APP_NAME</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -44,9 +58,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>2.0.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSHighResolutionCapable</key>

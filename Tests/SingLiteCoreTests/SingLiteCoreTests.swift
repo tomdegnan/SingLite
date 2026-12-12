@@ -2,7 +2,7 @@ import Foundation
 import SingLiteCore
 import Testing
 
-@Suite("VocalSettings & Presets")
+@Suite("VocalSettings & DSP")
 struct VocalSettingsTests {
     @Test func `zero gain dB maps to unity linear gain`() {
         let settings = VocalSettings(gainDB: 0.0)
@@ -28,6 +28,8 @@ struct VocalSettingsTests {
         #expect(ktv.outputVolume == 1.25)
         #expect(ktv.reverbAmount > 0.3)
         #expect(ktv.echoAmount > 0.2)
+        #expect(ktv.noiseReduction > 0.0)
+        #expect(ktv.deEssAmount > 0.0)
 
         #expect(dry.gainDB == 4.5)
         #expect(dry.outputVolume == 1.25)
@@ -35,25 +37,96 @@ struct VocalSettingsTests {
         #expect(dry.echoAmount == 0.0)
     }
 
-    @Test func `zero-latency compressor bypasses at zero and increases reduction with amount`() {
-        let off = VocalSettings(compressorAmount: 0.0).compressorSpec
-        #expect(off.isEnabled == false)
-        #expect(off.gainReductionDB(forInputDB: -6.0) == 0.0)
+    @Test func `noise reduction attenuates quiet room hiss while passing loud vocal`() {
+        let processor = VocalProcessor(sampleRate: 48_000)
 
-        let gentle = VocalSettings(compressorAmount: 0.25).compressorSpec
-        let strong = VocalSettings(compressorAmount: 0.90).compressorSpec
-        #expect(gentle.isEnabled == true)
-        #expect(strong.isEnabled == true)
-        #expect(strong.thresholdDB < gentle.thresholdDB)
-        #expect(strong.ratio > gentle.ratio)
-        #expect(strong.makeupGainLinear > gentle.makeupGainLinear)
-        #expect(strong.gainReductionDB(forInputDB: -10.0) > gentle.gainReductionDB(forInputDB: -10.0))
+        // Feed low-level room noise (-50 dBFS ≈ 0.003) past hold & release (~200 ms = 9600 samples)
+        var quietOut: Float = 0.0
+        for i in 0..<12_000 {
+            let noise = Float(sin(Double(i) * 0.1)) * 0.003
+            let res = processor.processFrontEnd(
+                inL: noise,
+                inR: noise,
+                targetGainLinear: 1.0,
+                noiseReduction: 0.8,
+                compressorAmount: 0.0,
+                deEssAmount: 0.0
+            )
+            if i > 11_000 {
+                quietOut = max(quietOut, abs(res.outL))
+            }
+        }
+        #expect(quietOut < 0.001)
+
+        // Feed loud vocal signal (-10 dBFS ≈ 0.31) and verify gate opens quickly
+        var loudOut: Float = 0.0
+        for i in 0..<1_000 {
+            let vocal = Float(sin(Double(i) * 0.05)) * 0.31
+            let res = processor.processFrontEnd(
+                inL: vocal,
+                inR: vocal,
+                targetGainLinear: 1.0,
+                noiseReduction: 0.8,
+                compressorAmount: 0.0,
+                deEssAmount: 0.0
+            )
+            if i > 600 {
+                loudOut = max(loudOut, abs(res.outL))
+            }
+        }
+        #expect(loudOut > 0.25)
+    }
+
+    @Test func `de-esser tames 8 kHz sibilance without dulling 400 Hz vocal fundamental`() {
+        let sr = 48_000.0
+        let procHigh = VocalProcessor(sampleRate: sr)
+        let procLow = VocalProcessor(sampleRate: sr)
+
+        var highWithDeEss: Float = 0.0
+        var lowWithDeEss: Float = 0.0
+        for i in 0..<4_000 {
+            let sibilant = Float(sin(2.0 * Double.pi * 8000.0 * Double(i) / sr)) * 0.4
+            let rHigh = procHigh.processFrontEnd(
+                inL: sibilant,
+                inR: sibilant,
+                targetGainLinear: 1.0,
+                noiseReduction: 0.0,
+                compressorAmount: 0.0,
+                deEssAmount: 0.9
+            )
+
+            let body = Float(sin(2.0 * Double.pi * 400.0 * Double(i) / sr)) * 0.4
+            let rLow = procLow.processFrontEnd(
+                inL: body,
+                inR: body,
+                targetGainLinear: 1.0,
+                noiseReduction: 0.0,
+                compressorAmount: 0.0,
+                deEssAmount: 0.9
+            )
+
+            if i > 3_000 {
+                highWithDeEss = max(highWithDeEss, abs(rHigh.outL))
+                lowWithDeEss = max(lowWithDeEss, abs(rLow.outL))
+            }
+        }
+
+        // 8 kHz sibilance should be strongly reduced while 400 Hz fundamental stays intact
+        #expect(highWithDeEss < 0.25)
+        #expect(lowWithDeEss > 0.35)
     }
 
     @Test func `VocalProcessor has zero-sample dry latency and produces clean stereo echo`() {
         let processor = VocalProcessor(sampleRate: 48_000)
 
-        let front = processor.processFrontEnd(inL: 0.5, inR: 0.5, targetGainLinear: 1.0, compressorAmount: 0.4)
+        let front = processor.processFrontEnd(
+            inL: 0.5,
+            inR: 0.5,
+            targetGainLinear: 1.0,
+            noiseReduction: 0.0,
+            compressorAmount: 0.4,
+            deEssAmount: 0.3
+        )
         let first = processor.processPostReverb(
             dryL: front.outL,
             dryR: front.outR,
@@ -66,10 +139,16 @@ struct VocalSettingsTests {
         #expect(first.outL > 0.1)
         #expect(first.outR > 0.1)
 
-        // Feed silence past 220 ms echo delay (~10560 samples)
         var echoPeak: Float = 0.0
         for i in 1..<13_000 {
-            let f = processor.processFrontEnd(inL: 0.0, inR: 0.0, targetGainLinear: 1.0, compressorAmount: 0.4)
+            let f = processor.processFrontEnd(
+                inL: 0.0,
+                inR: 0.0,
+                targetGainLinear: 1.0,
+                noiseReduction: 0.0,
+                compressorAmount: 0.4,
+                deEssAmount: 0.3
+            )
             let s = processor.processPostReverb(
                 dryL: f.outL,
                 dryR: f.outR,

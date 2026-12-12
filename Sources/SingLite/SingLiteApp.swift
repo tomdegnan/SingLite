@@ -21,20 +21,42 @@ struct SingLiteApp: App {
         Window("SingLite", id: "main") {
             ContentView(engine: engine)
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 960, height: 560)
         .commands {
-            CommandMenu("监听") {
+            CommandMenu("监听与录歌") {
                 Button(engine.isMonitoring ? "停止监听" : "开启监听") {
                     engine.toggleMonitoring()
                 }
                 .keyboardShortcut("m", modifiers: [.command])
 
+                Button(engine.isPlayingTimeline ? "暂停播放" : "播放双轨") {
+                    engine.toggleTimelinePlayback()
+                }
+                .keyboardShortcut(.space, modifiers: [])
+                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+
+                Button("回到开头") {
+                    engine.seekTimeline(to: 0)
+                }
+                .keyboardShortcut(.return, modifiers: [])
+                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+
+                Button(engine.isRecording ? "停止录歌" : "开始录歌") {
+                    engine.toggleRecording()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+
+                Button("导入伴奏轨…") {
+                    NotificationCenter.default.post(name: .singLiteImportBacking, object: nil)
+                }
+                .keyboardShortcut("o", modifiers: [.command])
+
+                Divider()
+
                 Button("刷新音频设备") {
                     engine.refreshDevices(initialLoad: false)
                 }
                 .keyboardShortcut("r", modifiers: [.command])
-
-                Divider()
 
                 Button("恢复默认人声参数") {
                     engine.resetToDefaults()
