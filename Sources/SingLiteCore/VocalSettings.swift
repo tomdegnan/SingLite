@@ -51,7 +51,7 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
     public var appleReverbRoomType: UInt32 {
         switch self {
         case .ktv: 6       // kReverbRoomType_MediumHall2
-        case .concert: 8   // kReverbRoomType_LargeHall2
+        case .concert: 7   // kReverbRoomType_LargeHall (cleaner, less low-mid boom than LargeHall2)
         case .studio: 1    // kReverbRoomType_MediumRoom
         case .ballad: 9    // kReverbRoomType_Plate
         case .dry: 1       // kReverbRoomType_MediumRoom (wet=0)
@@ -83,8 +83,8 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 noiseReduction: 0.30,
                 compressorAmount: 0.40,
                 deEssAmount: 0.30,
-                reverbAmount: 0.24,
-                echoAmount: 0.16
+                reverbAmount: 0.20,
+                echoAmount: 0.14
             )
         case .concert:
             VocalSettings(
@@ -94,8 +94,8 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 noiseReduction: 0.30,
                 compressorAmount: 0.45,
                 deEssAmount: 0.35,
-                reverbAmount: 0.36,
-                echoAmount: 0.22
+                reverbAmount: 0.26,
+                echoAmount: 0.18
             )
         case .studio:
             VocalSettings(
@@ -105,7 +105,7 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 noiseReduction: 0.35,
                 compressorAmount: 0.35,
                 deEssAmount: 0.40,
-                reverbAmount: 0.14,
+                reverbAmount: 0.12,
                 echoAmount: 0.05
             )
         case .ballad:
@@ -116,8 +116,8 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 noiseReduction: 0.30,
                 compressorAmount: 0.35,
                 deEssAmount: 0.35,
-                reverbAmount: 0.28,
-                echoAmount: 0.14
+                reverbAmount: 0.22,
+                echoAmount: 0.12
             )
         case .dry:
             VocalSettings(
