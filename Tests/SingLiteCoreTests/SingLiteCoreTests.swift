@@ -26,8 +26,8 @@ struct VocalSettingsTests {
 
         #expect(ktv.gainDB == 4.5)
         #expect(ktv.outputVolume == 1.25)
-        #expect(ktv.reverbAmount > 0.3)
-        #expect(ktv.echoAmount > 0.2)
+        #expect(ktv.reverbAmount > 0.15)
+        #expect(ktv.echoAmount > 0.10)
         #expect(ktv.noiseReduction > 0.0)
         #expect(ktv.deEssAmount > 0.0)
 

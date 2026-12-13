@@ -83,8 +83,8 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 noiseReduction: 0.30,
                 compressorAmount: 0.40,
                 deEssAmount: 0.30,
-                reverbAmount: 0.42,
-                echoAmount: 0.28
+                reverbAmount: 0.24,
+                echoAmount: 0.16
             )
         case .concert:
             VocalSettings(
@@ -94,8 +94,8 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 noiseReduction: 0.30,
                 compressorAmount: 0.45,
                 deEssAmount: 0.35,
-                reverbAmount: 0.56,
-                echoAmount: 0.36
+                reverbAmount: 0.36,
+                echoAmount: 0.22
             )
         case .studio:
             VocalSettings(
@@ -105,8 +105,8 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 noiseReduction: 0.35,
                 compressorAmount: 0.35,
                 deEssAmount: 0.40,
-                reverbAmount: 0.26,
-                echoAmount: 0.10
+                reverbAmount: 0.14,
+                echoAmount: 0.05
             )
         case .ballad:
             VocalSettings(
@@ -116,8 +116,8 @@ public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
                 noiseReduction: 0.30,
                 compressorAmount: 0.35,
                 deEssAmount: 0.35,
-                reverbAmount: 0.48,
-                echoAmount: 0.24
+                reverbAmount: 0.28,
+                echoAmount: 0.14
             )
         case .dry:
             VocalSettings(
@@ -169,7 +169,7 @@ public struct VocalSettings: Equatable, Sendable {
     public static let maxGainDB: Double = 18.0
     public static let minOutputVolume: Double = 0.0
     public static let maxOutputVolume: Double = 2.0
-    public static let maxReverbWetDry: Float = 65.0
+    public static let maxReverbWetDry: Float = 42.0
 
     public var preset: VocalPreset
     /// Post-FX master vocal monitor volume (0.0 = mute, 1.0 = 100%, 2.0 = 200% / +6 dB).
@@ -191,8 +191,8 @@ public struct VocalSettings: Equatable, Sendable {
         noiseReduction: Double = 0.30,
         compressorAmount: Double = 0.40,
         deEssAmount: Double = 0.30,
-        reverbAmount: Double = 0.42,
-        echoAmount: Double = 0.28
+        reverbAmount: Double = 0.24,
+        echoAmount: Double = 0.16
     ) {
         self.preset = preset
         self.outputVolume = min(max(outputVolume, Self.minOutputVolume), Self.maxOutputVolume)

@@ -232,8 +232,8 @@ public final class VocalProcessor {
         var echoOutR: Float = 0.0
         if echoAmount > 0.001 || smoothedEchoAmount > 0.001 {
             let monoDry = (dryL + dryR) * 0.5
-            let fb = min(cachedPreset.echoProfile.maxFeedback * (0.55 + 0.50 * smoothedEchoAmount), 0.48)
-            let wetGain = smoothedEchoAmount * 0.32
+            let fb = min(cachedPreset.echoProfile.maxFeedback * (0.50 + 0.45 * smoothedEchoAmount), 0.42)
+            let wetGain = smoothedEchoAmount * 0.20
             echoOutL = echoL.process(input: monoDry, feedback: fb) * wetGain
             echoOutR = echoR.process(input: monoDry, feedback: fb) * wetGain
         }

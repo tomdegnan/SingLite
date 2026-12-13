@@ -19,11 +19,11 @@ if [[ ! -f "$BIN_PATH" ]]; then
   exit 1
 fi
 
-if [[ ! -f "$ICNS_PATH" ]]; then
+if [[ ! -f "$ICNS_PATH" || "$ROOT_DIR/Resources/AppIconSource.jpg" -nt "$ICNS_PATH" ]]; then
   echo "Generating native AppIcon.icns..."
   mkdir -p "$ROOT_DIR/Resources"
   rm -rf "$ICONSET_DIR"
-  swift "$ROOT_DIR/scripts/generate_icon.swift" "$ICONSET_DIR"
+  swift "$ROOT_DIR/scripts/generate_icon.swift" "$ROOT_DIR/Resources/AppIconSource.jpg" "$ICONSET_DIR"
   iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
   rm -rf "$ICONSET_DIR"
 fi
