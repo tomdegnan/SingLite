@@ -305,13 +305,8 @@ nonisolated enum AudioDeviceHelper {
         }
     }
 
-    /// Computes true hardware round-trip latency (buffers + device latency + safety offsets).
-    static func roundTripLatencyMs(inputID: AudioDeviceID, outputID: AudioDeviceID) -> Double? {
-        guard let sampleRate = nominalSampleRate(for: outputID) ?? nominalSampleRate(for: inputID),
-              sampleRate > 0 else {
-            return nil
-        }
-
+    /// Computes true hardware round-trip latency in frames (buffers + device latency + safety offsets).
+    static func roundTripLatencyFrames(inputID: AudioDeviceID, outputID: AudioDeviceID) -> Int {
         let inBuf = uint32Property(kAudioDevicePropertyBufferFrameSize, deviceID: inputID, scope: kAudioDevicePropertyScopeInput) ?? 0
         let inLat = uint32Property(kAudioDevicePropertyLatency, deviceID: inputID, scope: kAudioDevicePropertyScopeInput) ?? 0
         let inSafe = uint32Property(kAudioDevicePropertySafetyOffset, deviceID: inputID, scope: kAudioDevicePropertyScopeInput) ?? 0
@@ -320,7 +315,17 @@ nonisolated enum AudioDeviceHelper {
         let outLat = uint32Property(kAudioDevicePropertyLatency, deviceID: outputID, scope: kAudioDevicePropertyScopeOutput) ?? 0
         let outSafe = uint32Property(kAudioDevicePropertySafetyOffset, deviceID: outputID, scope: kAudioDevicePropertyScopeOutput) ?? 0
 
-        let totalFrames = Double(inBuf + inLat + inSafe + outBuf + outLat + outSafe)
+        return Int(inBuf + inLat + inSafe + outBuf + outLat + outSafe)
+    }
+
+    /// Computes true hardware round-trip latency in ms (buffers + device latency + safety offsets).
+    static func roundTripLatencyMs(inputID: AudioDeviceID, outputID: AudioDeviceID) -> Double? {
+        guard let sampleRate = nominalSampleRate(for: outputID) ?? nominalSampleRate(for: inputID),
+              sampleRate > 0 else {
+            return nil
+        }
+
+        let totalFrames = Double(roundTripLatencyFrames(inputID: inputID, outputID: outputID))
         guard totalFrames > 0 else { return nil }
         return (totalFrames / sampleRate) * 1000.0
     }

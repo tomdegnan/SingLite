@@ -502,6 +502,7 @@ final class VocalMonitorEngine {
         static let reverbAmount = "singlite.reverbAmount"
         static let echoAmount = "singlite.echoAmount"
         static let backingVolume = "singlite.backingVolume"
+        static let autoAlignLatency = "singlite.autoAlignLatency"
         static let bufferSize = "singlite.bufferSize"
         static let inputUID = "singlite.inputUID"
         static let outputUID = "singlite.outputUID"
@@ -584,6 +585,14 @@ final class VocalMonitorEngine {
         }
     }
 
+    var autoAlignLatency = true {
+        didSet {
+            guard autoAlignLatency != oldValue else { return }
+            UserDefaults.standard.set(autoAlignLatency, forKey: DefaultsKey.autoAlignLatency)
+            mixPlayer?.autoAlignLatency.store(autoAlignLatency, ordering: .relaxed)
+        }
+    }
+
     // Shared 2-Track Timeline & Transport
     var timelineCurrentTime: TimeInterval = 0
     var isPlayingTimeline = false
@@ -657,6 +666,7 @@ final class VocalMonitorEngine {
         )
 
         self.backingVolume = defaults.object(forKey: DefaultsKey.backingVolume) as? Double ?? 0.85
+        self.autoAlignLatency = defaults.object(forKey: DefaultsKey.autoAlignLatency) as? Bool ?? true
 
         let savedBufferRaw = defaults.integer(forKey: DefaultsKey.bufferSize)
         self.bufferSize = BufferSizeOption(rawValue: savedBufferRaw) ?? .frames32
@@ -835,6 +845,7 @@ final class VocalMonitorEngine {
             player.vocalVolumeBits.store(Float(recordedVocalVolume).bitPattern, ordering: .relaxed)
             player.isBackingMuted.store(isBackingMuted, ordering: .relaxed)
             player.isVocalMuted.store(isVocalMuted, ordering: .relaxed)
+            player.autoAlignLatency.store(autoAlignLatency, ordering: .relaxed)
 
             if timelineCurrentTime >= timelineTotalDuration - 0.1 {
                 timelineCurrentTime = 0
@@ -925,7 +936,12 @@ final class VocalMonitorEngine {
             timelineCurrentTime = 0
         }
 
-        let recorder = VocalStemRecorder(sampleRate: session.sampleRate, startFrame: startFrame)
+        let latencyFrames = currentRoundTripLatencyFrames()
+        let recorder = VocalStemRecorder(
+            sampleRate: session.sampleRate,
+            startFrame: startFrame,
+            latencyCompensationFrames: latencyFrames
+        )
         activeStemRecorder = recorder
         recordingStartTime = Double(startFrame) / session.sampleRate
         recordingDuration = 0
@@ -988,6 +1004,7 @@ final class VocalMonitorEngine {
                 vocalVolume: Float(recordedVocalVolume),
                 isBackingMuted: isBackingMuted,
                 isVocalMuted: isVocalMuted,
+                autoAlignLatency: autoAlignLatency,
                 sampleRate: sr,
                 to: destinationURL
             )
@@ -1269,6 +1286,16 @@ final class VocalMonitorEngine {
         defaults.set(settings.deEssAmount, forKey: DefaultsKey.deEssAmount)
         defaults.set(settings.reverbAmount, forKey: DefaultsKey.reverbAmount)
         defaults.set(settings.echoAmount, forKey: DefaultsKey.echoAmount)
+    }
+
+    private func currentRoundTripLatencyFrames() -> Int {
+        if let aggID = activeAggregateID {
+            return AudioDeviceHelper.roundTripLatencyFrames(inputID: aggID, outputID: aggID)
+        }
+        guard let inDev = selectedInputDevice, let outDev = selectedOutputDevice else {
+            return 0
+        }
+        return AudioDeviceHelper.roundTripLatencyFrames(inputID: inDev.deviceID, outputID: outDev.deviceID)
     }
 
     private func updateEstimatedLatency() {

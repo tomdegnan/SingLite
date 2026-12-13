@@ -84,6 +84,9 @@ struct ContentView: View {
                         }
                     }
 
+                    Toggle("贴唱延迟自动对齐", isOn: $engine.autoAlignLatency)
+                        .help("录制完成后自动按硬件往返延迟对齐人声与伴奏节奏，无需手动调节")
+
                     if let warning = routeWarning {
                         Label(warning.text, systemImage: warning.icon)
                             .font(.callout)

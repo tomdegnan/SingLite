@@ -248,6 +248,7 @@ nonisolated final class BackingTrackData: Sendable {
 nonisolated final class RecordedVocalData: Sendable {
     let sampleRate: Double
     let startFrame: Int
+    let latencyCompensationFrames: Int
     let left: [Float]
     let right: [Float]
     let waveformPeaks: [Float]
@@ -258,9 +259,14 @@ nonisolated final class RecordedVocalData: Sendable {
     var endFrame: Int { startFrame + frameCount }
     var endTime: TimeInterval { sampleRate > 0 ? Double(endFrame) / sampleRate : 0 }
 
-    init(sampleRate: Double, startFrame: Int, left: [Float], right: [Float]) {
+    func effectiveStartFrame(autoAlign: Bool) -> Int {
+        autoAlign ? (startFrame - latencyCompensationFrames) : startFrame
+    }
+
+    init(sampleRate: Double, startFrame: Int, latencyCompensationFrames: Int = 0, left: [Float], right: [Float]) {
         self.sampleRate = sampleRate
         self.startFrame = max(startFrame, 0)
+        self.latencyCompensationFrames = max(latencyCompensationFrames, 0)
         self.left = left
         self.right = right
         self.waveformPeaks = WaveformBuilder.computePeaks(left: left, right: right, bucketCount: 96)
@@ -323,15 +329,17 @@ nonisolated final class VocalStemRecorder: @unchecked Sendable {
     let ringBuffer = StereoRingBuffer()
     private let sampleRate: Double
     private let startFrame: Int
+    private let latencyCompensationFrames: Int
 
     private var capturedLeft: [Float] = []
     private var capturedRight: [Float] = []
     private var drainTask: Task<Void, Never>?
     private let isFinished = Atomic<Bool>(false)
 
-    init(sampleRate: Double, startFrame: Int) {
+    init(sampleRate: Double, startFrame: Int, latencyCompensationFrames: Int = 0) {
         self.sampleRate = sampleRate
         self.startFrame = max(startFrame, 0)
+        self.latencyCompensationFrames = max(latencyCompensationFrames, 0)
         // Pre-reserve ~60 seconds so background appends rarely reallocate
         let initialCap = Int(sampleRate * 60)
         self.capturedLeft.reserveCapacity(initialCap)
@@ -376,6 +384,7 @@ nonisolated final class VocalStemRecorder: @unchecked Sendable {
         return RecordedVocalData(
             sampleRate: sampleRate,
             startFrame: startFrame,
+            latencyCompensationFrames: latencyCompensationFrames,
             left: capturedLeft,
             right: capturedRight
         )
@@ -396,6 +405,7 @@ nonisolated final class TwoTrackMixPlayer: @unchecked Sendable {
     let vocalVolumeBits = Atomic<UInt32>(Float(1.0).bitPattern)
     let isBackingMuted = Atomic<Bool>(false)
     let isVocalMuted = Atomic<Bool>(false)
+    let autoAlignLatency = Atomic<Bool>(true)
 
     private var engine: AVAudioEngine?
 
@@ -455,7 +465,8 @@ nonisolated final class TwoTrackMixPlayer: @unchecked Sendable {
             let bTrack = self.backing
             let bCount = bTrack?.frameCount ?? 0
             let vTrack = self.vocal
-            let vStart = vTrack?.startFrame ?? 0
+            let align = self.autoAlignLatency.load(ordering: .relaxed)
+            let vStart = vTrack?.effectiveStartFrame(autoAlign: align) ?? 0
             let vCount = vTrack?.frameCount ?? 0
             let maxTotal = self.totalFrames
 
@@ -531,6 +542,7 @@ nonisolated enum OfflineMixExporter {
         vocalVolume: Float,
         isBackingMuted: Bool,
         isVocalMuted: Bool,
+        autoAlignLatency: Bool,
         sampleRate: Double,
         to destinationURL: URL
     ) async throws -> URL {
@@ -577,7 +589,7 @@ nonisolated enum OfflineMixExporter {
         let bVol: Float = isBackingMuted ? 0 : backingVolume
         let vVol: Float = isVocalMuted ? 0 : vocalVolume
         let bCount = backing?.frameCount ?? 0
-        let vStart = vocal?.startFrame ?? 0
+        let vStart = vocal?.effectiveStartFrame(autoAlign: autoAlignLatency) ?? 0
         let vCount = vocal?.frameCount ?? 0
 
         var cursor = 0
