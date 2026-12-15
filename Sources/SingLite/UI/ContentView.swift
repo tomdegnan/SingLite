@@ -92,7 +92,7 @@ struct ContentView: View {
                     Label("导出 M4A", systemImage: "square.and.arrow.up")
                 }
                 .disabled(!engine.hasRecordedVocal || engine.isRecording || engine.isExporting)
-                .help("按当前双轨音量与裁剪区间导出成品 .m4a")
+                .help("按当前双轨音量与裁剪区间导出成品 .m4a (⌘E)")
 
                 Toggle(isOn: $isPinnedOnTop) {
                     Label("窗口置顶", systemImage: isPinnedOnTop ? "pin.fill" : "pin")
@@ -110,6 +110,10 @@ struct ContentView: View {
         .background(WindowPinBridge(isPinnedOnTop: isPinnedOnTop))
         .onReceive(NotificationCenter.default.publisher(for: .singLiteImportBacking)) { _ in
             presentBackingTrackPicker()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .singLiteExportMix)) { _ in
+            guard engine.hasRecordedVocal, !engine.isRecording, !engine.isExporting else { return }
+            presentExportPanel()
         }
     }
 
@@ -133,8 +137,7 @@ struct ContentView: View {
                 .buttonStyle(.glassProminent)
                 .tint(engine.isMonitoring ? .green : .accentColor)
                 .controlSize(.extraLarge)
-                .keyboardShortcut("m", modifiers: [.command])
-                .help("开启或停止低延迟实时监听 (⌘M)")
+                .help("开启或停止低延迟实时监听 (M)")
 
                 // Big Primary Record Toggle
                 Button {
@@ -151,8 +154,7 @@ struct ContentView: View {
                 .buttonStyle(.glassProminent)
                 .tint(engine.isRecording ? .red : .orange)
                 .controlSize(.extraLarge)
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .help("开始或停止贴唱录歌 (⌘⇧R)")
+                .help("开始或停止贴唱录歌 (R)")
 
                 // Playback Transport beside Monitor & Record
                 ControlGroup {
@@ -452,6 +454,7 @@ struct ContentView: View {
 
 extension Notification.Name {
     static let singLiteImportBacking = Notification.Name("com.singlite.importBacking")
+    static let singLiteExportMix = Notification.Name("com.singlite.exportMix")
 }
 
 private struct WindowPinBridge: NSViewRepresentable {

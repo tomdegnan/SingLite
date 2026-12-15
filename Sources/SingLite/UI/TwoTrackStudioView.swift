@@ -36,7 +36,7 @@ struct TwoTrackStudioView: View {
                     .toggleStyle(.button)
                     .controlSize(.mini)
                     .disabled(!engine.hasAnyTrackContent || engine.isRecording)
-                    .help("开启/关闭区间裁剪（支持拖动起止手柄或按播放头裁剪）")
+                    .help("开启/关闭区间裁剪 (C)")
                 }
                 .padding(.horizontal, 12)
                 .frame(width: headerWidth, height: 32)
@@ -200,7 +200,7 @@ struct TwoTrackStudioView: View {
                 Label("设为起点", systemImage: "arrow.right.to.line")
             }
             .controlSize(.small)
-            .help("将当前播放头位置设为裁剪起点")
+            .help("将当前播放头位置设为裁剪起点 (I)")
 
             Button {
                 engine.setTrimEndAtPlayhead()
@@ -208,7 +208,7 @@ struct TwoTrackStudioView: View {
                 Label("设为终点", systemImage: "arrow.left.to.line")
             }
             .controlSize(.small)
-            .help("将当前播放头位置设为裁剪终点")
+            .help("将当前播放头位置设为裁剪终点 (O)")
 
             Text("保留区间：\(formatTime(engine.trimStartTime)) – \(formatTime(engine.effectiveTrimEndTime))")
                 .font(.caption.monospacedDigit())
