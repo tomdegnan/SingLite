@@ -7,6 +7,7 @@ struct ContentView: View {
     @Bindable var engine: VocalMonitorEngine
     @State private var isPinnedOnTop = false
     @State private var showInspector = true
+    @State private var showAudioRoutePopover = false
 
     private var presetBinding: Binding<VocalPreset> {
         Binding(
@@ -17,12 +18,6 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Subtle live mic input level bar flush along the top of the workspace
-            ProgressView(value: engine.isMonitoring ? engine.inputLevel : 0, total: 1.0)
-                .progressViewStyle(.linear)
-                .tint(engine.inputLevel > 0.85 ? .orange : .green)
-                .animation(.linear(duration: 0.05), value: engine.inputLevel)
-
             if let errorMessage = engine.errorMessage {
                 HStack(spacing: 8) {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -38,119 +33,49 @@ struct ContentView: View {
                         .controlSize(.small)
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 20)
                 .padding(.vertical, 8)
                 .background(.orange.opacity(0.10))
                 Divider()
             }
 
-            // Full-width edge-to-edge 2-track timeline (no centered box!)
-            TwoTrackStudioView(
-                engine: engine,
-                onImportBacking: presentBackingTrackPicker
-            )
+            // Main Studio Canvas: Elevated 2-Track Workspace + Prominent Centered Monitor/Record Console
+            VStack(spacing: 24) {
+                TwoTrackStudioView(
+                    engine: engine,
+                    onImportBacking: presentBackingTrackPicker
+                )
 
-            // Bottom native audio route & device settings filling the rest of the canvas cleanly
-            Form {
-                Section("音频路由") {
-                    Picker("输入设备", selection: $engine.selectedInputUID) {
-                        ForEach(engine.inputDevices) { device in
-                            Text(device.name).tag(device.uid)
-                        }
-                    }
+                Spacer(minLength: 8)
 
-                    Picker("输出设备", selection: $engine.selectedOutputUID) {
-                        ForEach(engine.outputDevices) { device in
-                            Text(device.name).tag(device.uid)
-                        }
-                    }
+                centeredStudioDock
 
-                    LabeledContent("缓冲大小") {
-                        HStack(spacing: 12) {
-                            Picker("缓冲大小", selection: $engine.bufferSize) {
-                                ForEach(BufferSizeOption.allCases) { option in
-                                    Text("\(option.label) 帧").tag(option)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .frame(maxWidth: 220)
-
-                            if let latency = engine.roundTripLatencyMs {
-                                Text(String(format: "往返 %.1f ms", latency))
-                                    .font(.callout.monospacedDigit())
-                                    .foregroundStyle(latencyColor(latency))
-                            }
-                        }
-                    }
-
-                    Toggle("贴唱延迟自动对齐", isOn: $engine.autoAlignLatency)
-                        .help("录制完成后自动按硬件往返延迟对齐人声与伴奏节奏，无需手动调节")
-
-                    if let warning = routeWarning {
-                        Label(warning.text, systemImage: warning.icon)
-                            .font(.callout)
-                            .foregroundStyle(.orange)
-                    }
-                }
+                Spacer(minLength: 8)
             }
-            .formStyle(.grouped)
+            .padding(20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .inspector(isPresented: $showInspector) {
             vocalInspector
-                .inspectorColumnWidth(min: 290, ideal: 320, max: 380)
+                .inspectorColumnWidth(min: 280, ideal: 310, max: 360)
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
-                    engine.toggleMonitoring()
+                    showAudioRoutePopover.toggle()
                 } label: {
-                    Label(
-                        engine.isMonitoring ? "监听中" : "开启监听",
-                        systemImage: engine.isMonitoring ? "mic.fill" : "mic.slash"
-                    )
-                }
-                .buttonStyle(.glassProminent)
-                .tint(engine.isMonitoring ? .green : .accentColor)
-                .keyboardShortcut("m", modifiers: [.command])
-                .help("开启或停止低延迟实时监听 (⌘M)")
-            }
-
-            ToolbarItemGroup(placement: .principal) {
-                ControlGroup {
-                    Button {
-                        engine.seekTimeline(to: 0)
-                    } label: {
-                        Label("回到开头", systemImage: "backward.end.fill")
+                    HStack(spacing: 6) {
+                        Image(systemName: routeWarning != nil ? "exclamationmark.triangle.fill" : "headphones")
+                            .foregroundStyle(routeWarning != nil ? Color.orange : .primary)
+                        Text(compactRouteLabel)
+                            .font(.callout)
+                            .lineLimit(1)
                     }
-                    .disabled(!engine.hasAnyTrackContent || engine.isRecording)
-                    .help("回到开头")
-
-                    Button {
-                        engine.toggleTimelinePlayback()
-                    } label: {
-                        Label(
-                            engine.isPlayingTimeline ? "暂停" : "播放",
-                            systemImage: engine.isPlayingTimeline ? "pause.fill" : "play.fill"
-                        )
-                    }
-                    .disabled(!engine.hasAnyTrackContent || engine.isRecording)
-                    .help(engine.hasRecordedVocal ? "试听双轨混音" : "播放伴奏")
                 }
-
-                Button {
-                    engine.toggleRecording()
-                } label: {
-                    Label(
-                        engine.isRecording ? "停止" : (engine.hasRecordedVocal ? "重录" : "录歌"),
-                        systemImage: engine.isRecording ? "stop.fill" : "record.circle"
-                    )
+                .popover(isPresented: $showAudioRoutePopover, arrowEdge: .bottom) {
+                    audioRoutePopoverContent
                 }
-                .buttonStyle(.glassProminent)
-                .tint(engine.isRecording ? .red : .orange)
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .help("开始/停止贴唱录歌 (⌘⇧R)")
+                .help("配置输入/输出设备、缓冲大小与延迟对齐")
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -167,7 +92,7 @@ struct ContentView: View {
                     Label("导出 M4A", systemImage: "square.and.arrow.up")
                 }
                 .disabled(!engine.hasRecordedVocal || engine.isRecording || engine.isExporting)
-                .help("按当前双轨音量导出成品 .m4a")
+                .help("按当前双轨音量与裁剪区间导出成品 .m4a")
 
                 Toggle(isOn: $isPinnedOnTop) {
                     Label("窗口置顶", systemImage: isPinnedOnTop ? "pin.fill" : "pin")
@@ -188,7 +113,155 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Native Right-Side Vocal Inspector (macOS 27 Liquid Glass Inspector)
+    // MARK: - Prominent Centered Monitor + Record Studio Dock
+
+    private var centeredStudioDock: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 14) {
+                // Big Primary Monitor Toggle
+                Button {
+                    engine.toggleMonitoring()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: engine.isMonitoring ? "mic.fill" : "mic.slash")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text(engine.isMonitoring ? "监听中" : "开启监听")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .frame(minWidth: 156, minHeight: 34)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(engine.isMonitoring ? .green : .accentColor)
+                .controlSize(.extraLarge)
+                .keyboardShortcut("m", modifiers: [.command])
+                .help("开启或停止低延迟实时监听 (⌘M)")
+
+                // Big Primary Record Toggle
+                Button {
+                    engine.toggleRecording()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: engine.isRecording ? "stop.fill" : "record.circle")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text(engine.isRecording ? formatTime(engine.recordingDuration) : (engine.hasRecordedVocal ? "重录" : "开始录歌"))
+                            .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                    }
+                    .frame(minWidth: 156, minHeight: 34)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(engine.isRecording ? .red : .orange)
+                .controlSize(.extraLarge)
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .help("开始或停止贴唱录歌 (⌘⇧R)")
+
+                // Playback Transport beside Monitor & Record
+                ControlGroup {
+                    Button {
+                        engine.seekTimeline(to: engine.hasActiveTrim ? engine.trimStartTime : 0)
+                    } label: {
+                        Image(systemName: "backward.end.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 24, height: 28)
+                    }
+                    .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+                    .help("回到开头 (Return)")
+
+                    Button {
+                        engine.toggleTimelinePlayback()
+                    } label: {
+                        Image(systemName: engine.isPlayingTimeline ? "pause.fill" : "play.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 28, height: 28)
+                    }
+                    .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+                    .help(engine.hasRecordedVocal ? "试听双轨混音 (Space)" : "播放伴奏 (Space)")
+                }
+                .controlSize(.large)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .glassEffect(.regular, in: .capsule)
+
+            // Centered subtle live mic input level bar
+            VStack(spacing: 5) {
+                ProgressView(value: engine.isMonitoring ? engine.inputLevel : 0, total: 1.0)
+                    .progressViewStyle(.linear)
+                    .tint(engine.inputLevel > 0.85 ? .orange : .green)
+                    .animation(.linear(duration: 0.05), value: engine.inputLevel)
+                    .frame(maxWidth: 380)
+
+                if let warning = routeWarning {
+                    Button {
+                        showAudioRoutePopover = true
+                    } label: {
+                        Label(warning.text, systemImage: warning.icon)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - Native Audio Route Popover (Moved Off Main Canvas)
+
+    private var audioRoutePopoverContent: some View {
+        Form {
+            Section("音频路由") {
+                Picker("输入设备", selection: $engine.selectedInputUID) {
+                    ForEach(engine.inputDevices) { device in
+                        Text(device.name).tag(device.uid)
+                    }
+                }
+
+                Picker("输出设备", selection: $engine.selectedOutputUID) {
+                    ForEach(engine.outputDevices) { device in
+                        Text(device.name).tag(device.uid)
+                    }
+                }
+
+                LabeledContent("缓冲大小") {
+                    Picker("缓冲大小", selection: $engine.bufferSize) {
+                        ForEach(BufferSizeOption.allCases) { option in
+                            Text("\(option.label) 帧").tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
+                }
+
+                if let latency = engine.roundTripLatencyMs {
+                    LabeledContent("硬件往返延迟") {
+                        Text(String(format: "%.1f ms", latency))
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(latencyColor(latency))
+                    }
+                }
+
+                Toggle("贴唱延迟自动对齐", isOn: $engine.autoAlignLatency)
+                    .help("录制完成后自动按硬件往返延迟对齐人声与伴奏节奏")
+
+                if let warning = routeWarning {
+                    Label(warning.text, systemImage: warning.icon)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            Section {
+                Button("刷新音频设备") {
+                    engine.refreshDevices(initialLoad: false)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 340, height: 310)
+    }
+
+    // MARK: - Native Right-Side Vocal Inspector
 
     private var vocalInspector: some View {
         Form {
@@ -311,6 +384,14 @@ struct ContentView: View {
         .padding(.vertical, 1)
     }
 
+    private var compactRouteLabel: String {
+        let outName = engine.selectedOutputDevice?.name ?? "音频路由"
+        if let latency = engine.roundTripLatencyMs {
+            return "\(outName) · \(String(format: "%.1f ms", latency))"
+        }
+        return outName
+    }
+
     private func latencyColor(_ ms: Double) -> Color {
         if ms <= 10.0 { return .green }
         if ms <= 20.0 { return .primary }
@@ -319,12 +400,19 @@ struct ContentView: View {
 
     private var routeWarning: (icon: String, text: String)? {
         if engine.selectedOutputDevice?.isBluetooth == true {
-            return ("antenna.radiowaves.left.and.right", "蓝牙设备硬件延迟约 100–200ms，唱歌建议换有线耳机或声卡")
+            return ("antenna.radiowaves.left.and.right", "蓝牙设备延迟较高，唱歌建议换有线耳机")
         }
         if engine.selectedOutputDevice?.isBuiltInSpeaker == true {
-            return ("headphones", "当前为扬声器输出，建议戴耳机防止啸叫")
+            return ("headphones", "当前为扬声器输出，建议戴耳机防啸叫")
         }
         return nil
+    }
+
+    private func formatTime(_ seconds: TimeInterval) -> String {
+        let total = max(Int(seconds.rounded(.down)), 0)
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%02d:%02d", mins, secs)
     }
 
     private func presentBackingTrackPicker() {

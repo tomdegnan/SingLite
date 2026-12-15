@@ -600,6 +600,24 @@ final class VocalMonitorEngine {
     var recordingStartTime: TimeInterval = 0
     var recordingDuration: TimeInterval = 0
 
+    // Lightweight Non-Destructive / Apply Trim Editing
+    var isEditMode = false
+    var trimStartTime: TimeInterval = 0
+    var trimEndTime: TimeInterval = 0
+
+    var effectiveTrimEndTime: TimeInterval {
+        let total = timelineTotalDuration
+        if trimEndTime <= trimStartTime + 0.05 || trimEndTime > total {
+            return total
+        }
+        return trimEndTime
+    }
+
+    var hasActiveTrim: Bool {
+        guard hasAnyTrackContent else { return false }
+        return trimStartTime > 0.05 || effectiveTrimEndTime < timelineTotalDuration - 0.05
+    }
+
     // Export state
     var isExporting = false
     var lastExportedURL: URL?
@@ -723,6 +741,8 @@ final class VocalMonitorEngine {
             backingPeaks = decoded.waveformPeaks
             backingPitchSemitones = 0
             timelineCurrentTime = 0
+            trimStartTime = 0
+            trimEndTime = decoded.duration
             lastExportedURL = nil
 
             if let session = halSession {
@@ -803,6 +823,9 @@ final class VocalMonitorEngine {
         isPitchShifting = false
         if recordedVocalData == nil {
             timelineCurrentTime = 0
+            trimStartTime = 0
+            trimEndTime = 0
+            isEditMode = false
         }
     }
 
@@ -815,7 +838,85 @@ final class VocalMonitorEngine {
         lastExportedURL = nil
         if loadedBackingTrack == nil {
             timelineCurrentTime = 0
+            trimStartTime = 0
+            trimEndTime = 0
+            isEditMode = false
         }
+    }
+
+    // MARK: - Lightweight Audio Trimming
+
+    func setTrimStart(_ seconds: TimeInterval) {
+        let maxStart = max(effectiveTrimEndTime - 0.5, 0)
+        trimStartTime = min(max(seconds, 0), maxStart)
+        if timelineCurrentTime < trimStartTime {
+            seekTimeline(to: trimStartTime)
+        }
+    }
+
+    func setTrimEnd(_ seconds: TimeInterval) {
+        let total = timelineTotalDuration
+        let minEnd = min(trimStartTime + 0.5, total)
+        trimEndTime = min(max(seconds, minEnd), total)
+        if timelineCurrentTime > trimEndTime {
+            seekTimeline(to: trimStartTime)
+        }
+    }
+
+    func setTrimStartAtPlayhead() {
+        setTrimStart(timelineCurrentTime)
+    }
+
+    func setTrimEndAtPlayhead() {
+        setTrimEnd(timelineCurrentTime)
+    }
+
+    func resetTrimRange() {
+        trimStartTime = 0
+        trimEndTime = timelineTotalDuration
+    }
+
+    /// Destructively crops both Backing Track and Recorded Vocal Track to `[trimStartTime, effectiveTrimEndTime]`.
+    func applyTrimToTracks() {
+        guard hasActiveTrim, !isRecording else { return }
+        stopMixPlayback()
+
+        let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
+        let startFrame = Int(trimStartTime * sr)
+        let endFrame = Int(effectiveTrimEndTime * sr)
+        guard endFrame > startFrame else { return }
+
+        if let orig = originalBackingTrack {
+            let trimmedOrig = orig.trimmed(fromFrame: startFrame, toFrame: endFrame)
+            originalBackingTrack = trimmedOrig
+        }
+        if let loaded = loadedBackingTrack {
+            let trimmedLoaded = loaded.trimmed(fromFrame: startFrame, toFrame: endFrame)
+            loadedBackingTrack = trimmedLoaded
+            backingDuration = trimmedLoaded.duration
+            backingPeaks = trimmedLoaded.waveformPeaks
+            if let session = halSession {
+                session.setBackingTrack(trimmedLoaded, playhead: 0)
+            }
+        }
+        if let vocal = recordedVocalData {
+            if let trimmedVocal = vocal.trimmed(timelineStart: startFrame, timelineEnd: endFrame, autoAlign: autoAlignLatency) {
+                recordedVocalData = trimmedVocal
+                recordedVocalStartTime = trimmedVocal.startTime
+                recordedVocalDuration = trimmedVocal.duration
+                recordedVocalPeaks = trimmedVocal.waveformPeaks
+            } else {
+                recordedVocalData = nil
+                recordedVocalStartTime = 0
+                recordedVocalDuration = 0
+                recordedVocalPeaks = []
+            }
+        }
+
+        timelineCurrentTime = 0
+        trimStartTime = 0
+        trimEndTime = timelineTotalDuration
+        lastExportedURL = nil
     }
 
     // MARK: - Shared 2-Track Transport (Play / Pause / Seek)
@@ -847,13 +948,16 @@ final class VocalMonitorEngine {
             player.isVocalMuted.store(isVocalMuted, ordering: .relaxed)
             player.autoAlignLatency.store(autoAlignLatency, ordering: .relaxed)
 
-            if timelineCurrentTime >= timelineTotalDuration - 0.1 {
-                timelineCurrentTime = 0
+            let rangeStart = hasActiveTrim ? trimStartTime : 0
+            let rangeEnd = hasActiveTrim ? effectiveTrimEndTime : timelineTotalDuration
+            if timelineCurrentTime < rangeStart || timelineCurrentTime >= rangeEnd - 0.1 {
+                timelineCurrentTime = rangeStart
             }
             let startFrame = Int(timelineCurrentTime * sr)
+            let endFrame = Int(rangeEnd * sr)
 
             do {
-                try player.start(outputDeviceID: selectedOutputDevice?.deviceID, fromFrame: startFrame)
+                try player.start(outputDeviceID: selectedOutputDevice?.deviceID, fromFrame: startFrame, endFrame: endFrame)
                 mixPlayer = player
                 isPlayingTimeline = true
                 startMixPollLoop(sampleRate: sr)
@@ -974,6 +1078,10 @@ final class VocalMonitorEngine {
             recordedVocalPeaks = stem.waveformPeaks
             recordedVocalVolume = 1.0
             isVocalMuted = false
+            // Expand trimEndTime if the new recording extends beyond the previous range
+            if trimEndTime < timelineTotalDuration {
+                trimEndTime = timelineTotalDuration
+            }
             // Rewind playhead to where this take started so pressing Play immediately previews it!
             timelineCurrentTime = stem.startTime
             Self.logger.info("Captured vocal stem: \(stem.duration)s starting at \(stem.startTime)s")
@@ -996,6 +1104,8 @@ final class VocalMonitorEngine {
         defer { isExporting = false }
 
         let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
+        let startF = hasActiveTrim ? Int(trimStartTime * sr) : 0
+        let endF: Int? = hasActiveTrim ? Int(effectiveTrimEndTime * sr) : nil
         do {
             let exported = try await OfflineMixExporter.exportMix(
                 backing: loadedBackingTrack,
@@ -1005,6 +1115,8 @@ final class VocalMonitorEngine {
                 isBackingMuted: isBackingMuted,
                 isVocalMuted: isVocalMuted,
                 autoAlignLatency: autoAlignLatency,
+                rangeStartFrame: startF,
+                rangeEndFrame: endF,
                 sampleRate: sr,
                 to: destinationURL
             )

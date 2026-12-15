@@ -44,6 +44,21 @@ nonisolated final class BackingTrackData: Sendable {
     var frameCount: Int { left.count }
     var duration: TimeInterval { sampleRate > 0 ? Double(frameCount) / sampleRate : 0 }
 
+    func trimmed(fromFrame start: Int, toFrame end: Int) -> BackingTrackData {
+        let clampedStart = min(max(start, 0), frameCount)
+        let clampedEnd = min(max(end, clampedStart), frameCount)
+        guard clampedEnd > clampedStart else {
+            return BackingTrackData(url: url, name: name, sampleRate: sampleRate, left: [], right: [])
+        }
+        return BackingTrackData(
+            url: url,
+            name: name,
+            sampleRate: sampleRate,
+            left: Array(left[clampedStart..<clampedEnd]),
+            right: Array(right[clampedStart..<clampedEnd])
+        )
+    }
+
     init(url: URL, name: String, sampleRate: Double, left: [Float], right: [Float]) {
         self.url = url
         self.name = name
@@ -263,6 +278,25 @@ nonisolated final class RecordedVocalData: Sendable {
         autoAlign ? (startFrame - latencyCompensationFrames) : startFrame
     }
 
+    func trimmed(timelineStart: Int, timelineEnd: Int, autoAlign: Bool) -> RecordedVocalData? {
+        let vStart = effectiveStartFrame(autoAlign: autoAlign)
+        let vEnd = vStart + frameCount
+        let overlapStart = max(timelineStart, vStart)
+        let overlapEnd = min(timelineEnd, vEnd)
+        guard overlapEnd > overlapStart else { return nil }
+
+        let srcStart = overlapStart - vStart
+        let srcEnd = overlapEnd - vStart
+        let newStartFrame = overlapStart - timelineStart
+        return RecordedVocalData(
+            sampleRate: sampleRate,
+            startFrame: newStartFrame,
+            latencyCompensationFrames: 0,
+            left: Array(left[srcStart..<srcEnd]),
+            right: Array(right[srcStart..<srcEnd])
+        )
+    }
+
     init(sampleRate: Double, startFrame: Int, latencyCompensationFrames: Int = 0, left: [Float], right: [Float]) {
         self.sampleRate = sampleRate
         self.startFrame = max(startFrame, 0)
@@ -400,6 +434,7 @@ nonisolated final class TwoTrackMixPlayer: @unchecked Sendable {
     let totalFrames: Int
 
     let playheadFrame = Atomic<Int>(0)
+    let rangeEndFrame = Atomic<Int>(0)
     let isPlaying = Atomic<Bool>(false)
     let backingVolumeBits = Atomic<UInt32>(Float(0.85).bitPattern)
     let vocalVolumeBits = Atomic<UInt32>(Float(1.0).bitPattern)
@@ -416,11 +451,13 @@ nonisolated final class TwoTrackMixPlayer: @unchecked Sendable {
         self.totalFrames = max(backing?.frameCount ?? 0, vocal?.endFrame ?? 0)
     }
 
-    func start(outputDeviceID: AudioDeviceID?, fromFrame: Int) throws {
+    func start(outputDeviceID: AudioDeviceID?, fromFrame: Int, endFrame: Int? = nil) throws {
         stop()
 
-        let clampedStart = min(max(fromFrame, 0), max(totalFrames - 1, 0))
+        let effectiveEnd = min(max(endFrame ?? totalFrames, 1), max(totalFrames, 1))
+        let clampedStart = min(max(fromFrame, 0), max(effectiveEnd - 1, 0))
         playheadFrame.store(clampedStart, ordering: .releasing)
+        rangeEndFrame.store(effectiveEnd, ordering: .releasing)
 
         let eng = AVAudioEngine()
         if let deviceID = outputDeviceID {
@@ -468,7 +505,7 @@ nonisolated final class TwoTrackMixPlayer: @unchecked Sendable {
             let align = self.autoAlignLatency.load(ordering: .relaxed)
             let vStart = vTrack?.effectiveStartFrame(autoAlign: align) ?? 0
             let vCount = vTrack?.frameCount ?? 0
-            let maxTotal = self.totalFrames
+            let maxTotal = self.rangeEndFrame.load(ordering: .relaxed)
 
             for i in 0..<frames {
                 if pos >= maxTotal {
@@ -543,11 +580,16 @@ nonisolated enum OfflineMixExporter {
         isBackingMuted: Bool,
         isVocalMuted: Bool,
         autoAlignLatency: Bool,
+        rangeStartFrame: Int = 0,
+        rangeEndFrame: Int? = nil,
         sampleRate: Double,
         to destinationURL: URL
     ) async throws -> URL {
-        let totalFrames = max(backing?.frameCount ?? 0, vocal?.endFrame ?? 0)
-        guard totalFrames > 0 else {
+        let fullFrames = max(backing?.frameCount ?? 0, vocal?.endFrame ?? 0)
+        let startF = min(max(rangeStartFrame, 0), fullFrames)
+        let endF = min(max(rangeEndFrame ?? fullFrames, startF), fullFrames)
+        let exportFrames = endF - startF
+        guard exportFrames > 0 else {
             throw NSError(domain: "com.singlite.export", code: -1, userInfo: [NSLocalizedDescriptionKey: "没有可导出的音频内容"])
         }
 
@@ -592,9 +634,9 @@ nonisolated enum OfflineMixExporter {
         let vStart = vocal?.effectiveStartFrame(autoAlign: autoAlignLatency) ?? 0
         let vCount = vocal?.frameCount ?? 0
 
-        var cursor = 0
-        while cursor < totalFrames {
-            let count = min(chunkSize, totalFrames - cursor)
+        var cursor = startF
+        while cursor < endF {
+            let count = min(chunkSize, endF - cursor)
             pcmBuffer.frameLength = AVAudioFrameCount(count)
             let outL = channels[0]
             let outR = channels[1]
