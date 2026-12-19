@@ -2,16 +2,15 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Polished, Light & Dark adaptive Apple-native 2-track studio timeline with gridlines,
-/// region headers, multi-take switcher, and interactive In/Out audio trimming.
+/// Refined, Light & Dark adaptive Apple-native 2-track studio timeline.
 struct TwoTrackStudioView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var engine: VocalMonitorEngine
     let onImportBacking: () -> Void
     @State private var isDropTargeted = false
 
-    private let headerWidth: CGFloat = 224
-    private let laneHeight: CGFloat = 108
+    private let headerWidth: CGFloat = 228
+    private let laneHeight: CGFloat = 112
 
     private var pitchBinding: Binding<Int> {
         Binding(
@@ -27,54 +26,56 @@ struct TwoTrackStudioView: View {
         )
     }
 
-    // Adaptive surface tokens that look crisp in BOTH Light Mode and Dark Mode
+    // Adaptive surface tokens for Light & Dark Mode
     private var cardBackground: Color {
         colorScheme == .dark
-            ? Color(nsColor: .controlBackgroundColor).opacity(0.75)
+            ? Color(nsColor: .controlBackgroundColor).opacity(0.72)
             : Color(nsColor: .controlBackgroundColor)
     }
 
     private var headerColumnBackground: Color {
         colorScheme == .dark
-            ? Color.white.opacity(0.035)
-            : Color(nsColor: .windowBackgroundColor).opacity(0.70)
+            ? Color.white.opacity(0.03)
+            : Color(nsColor: .windowBackgroundColor).opacity(0.65)
     }
 
     private var rulerBackground: Color {
         colorScheme == .dark
-            ? Color.black.opacity(0.22)
-            : Color.primary.opacity(0.03)
+            ? Color.black.opacity(0.20)
+            : Color.primary.opacity(0.025)
     }
 
     private var laneBackground: Color {
         colorScheme == .dark
-            ? Color.black.opacity(0.26)
-            : Color.primary.opacity(0.025)
+            ? Color.black.opacity(0.24)
+            : Color.primary.opacity(0.02)
     }
 
     private var gridLineColor: Color {
         colorScheme == .dark
-            ? Color.white.opacity(0.055)
-            : Color.black.opacity(0.06)
+            ? Color.white.opacity(0.05)
+            : Color.black.opacity(0.055)
     }
 
     private var cardBorderColor: Color {
         colorScheme == .dark
-            ? Color.white.opacity(0.12)
-            : Color.black.opacity(0.09)
+            ? Color.white.opacity(0.11)
+            : Color.black.opacity(0.08)
     }
 
     var body: some View {
         VStack(spacing: 0) {
             // Top Timeline Ruler & Trim Mode Bar
             HStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Text("\(formatTime(engine.timelineCurrentTime))")
-                        .font(.callout.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.primary)
-                    + Text(" / \(formatTime(displayTotalDuration))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text(formatTime(engine.timelineCurrentTime))
+                            .font(.callout.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.primary)
+                        Text("/ \(formatTime(displayTotalDuration))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
 
                     Spacer()
 
@@ -88,7 +89,7 @@ struct TwoTrackStudioView: View {
                     .help("开启/关闭区间裁剪 (C)")
                 }
                 .padding(.horizontal, 14)
-                .frame(width: headerWidth, height: 34)
+                .frame(width: headerWidth, height: 36)
                 .background(headerColumnBackground)
 
                 Divider()
@@ -106,7 +107,7 @@ struct TwoTrackStudioView: View {
                     .gesture(scrubGesture(width: width, total: total))
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 34)
+                .frame(height: 36)
                 .background(rulerBackground)
             }
 
@@ -153,7 +154,7 @@ struct TwoTrackStudioView: View {
                                 .help("伴奏升降调（±6 半音）")
                         }
                     } else {
-                        Text("支持 MP3 / WAV / M4A")
+                        Text("MP3 · WAV · M4A · FLAC")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
@@ -204,7 +205,7 @@ struct TwoTrackStudioView: View {
             if let exportedURL = engine.lastExportedURL {
                 Divider()
                 HStack(spacing: 10) {
-                    Label("已导出成品：\(exportedURL.lastPathComponent)", systemImage: "checkmark.circle.fill")
+                    Label("已导出：\(exportedURL.lastPathComponent)", systemImage: "checkmark.circle.fill")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -216,28 +217,28 @@ struct TwoTrackStudioView: View {
                     .controlSize(.small)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .padding(.vertical, 9)
                 .background(headerColumnBackground)
             }
         }
         .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(cardBorderColor, lineWidth: 1)
         )
         .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.07),
-            radius: colorScheme == .dark ? 12 : 8,
+            color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
+            radius: colorScheme == .dark ? 14 : 10,
             x: 0,
-            y: 3
+            y: 4
         )
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                     .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .fill(Color.accentColor.opacity(0.08))
                     )
                     .overlay {
@@ -275,7 +276,7 @@ struct TwoTrackStudioView: View {
             .controlSize(.small)
             .help("将当前播放头位置设为裁剪终点 (O)")
 
-            Text("保留区间：\(formatTime(engine.trimStartTime)) – \(formatTime(engine.effectiveTrimEndTime))")
+            Text("保留区间 \(formatTime(engine.trimStartTime)) – \(formatTime(engine.effectiveTrimEndTime))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
@@ -310,7 +311,7 @@ struct TwoTrackStudioView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Color.orange.opacity(colorScheme == .dark ? 0.10 : 0.08))
+        .background(Color.orange.opacity(colorScheme == .dark ? 0.09 : 0.07))
     }
 
     private var pitchLabel: String {
@@ -339,7 +340,7 @@ struct TwoTrackStudioView: View {
         return max(engine.backingDuration, recEnd)
     }
 
-    // MARK: - Native Track Row
+    // MARK: - Native Track Row with Subtle Left Color Accent Strip
 
     private func trackRow<Footer: View, Lane: View>(
         title: String,
@@ -355,57 +356,64 @@ struct TwoTrackStudioView: View {
         @ViewBuilder lane: () -> Lane
     ) -> some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Image(systemName: icon)
-                        .font(.callout)
-                        .foregroundStyle(accent)
+            HStack(spacing: 0) {
+                // Restrained 3pt Logic-style color identifier bar
+                Rectangle()
+                    .fill(isMuted.wrappedValue ? Color.secondary.opacity(0.35) : accent.opacity(0.85))
+                    .frame(width: 3)
 
-                    Text(title)
-                        .font(.callout.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 6) {
+                        Image(systemName: icon)
+                            .font(.callout)
+                            .foregroundStyle(isMuted.wrappedValue ? .secondary : accent)
 
-                    Spacer(minLength: 2)
+                        Text(title)
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
 
-                    if canClear {
-                        Button(role: .destructive, action: onClear) {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.tertiary)
+                        Spacer(minLength: 2)
+
+                        if canClear {
+                            Button(role: .destructive, action: onClear) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("清除此轨道")
                         }
-                        .buttonStyle(.plain)
-                        .help("清除此轨道")
+
+                        Toggle(isOn: isMuted) {
+                            Image(systemName: isMuted.wrappedValue ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .font(.caption2)
+                        }
+                        .toggleStyle(.button)
+                        .controlSize(.mini)
+                        .tint(.blue)
+                        .help(isMuted.wrappedValue ? "取消静音" : "静音此轨")
                     }
 
-                    Toggle(isOn: isMuted) {
-                        Image(systemName: isMuted.wrappedValue ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                            .font(.caption2)
+                    HStack(spacing: 6) {
+                        Slider(value: volume, in: volumeRange)
+                            .controlSize(.small)
+                            .disabled(isMuted.wrappedValue)
+
+                        Text(isMuted.wrappedValue ? "静音" : "\(Int((volume.wrappedValue * 100).rounded()))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, alignment: .trailing)
+                            .onTapGesture(count: 2) {
+                                volume.wrappedValue = defaultVolume
+                            }
+                            .help("双击恢复默认音量")
                     }
-                    .toggleStyle(.button)
-                    .controlSize(.mini)
-                    .tint(.blue)
-                    .help(isMuted.wrappedValue ? "取消静音" : "静音此轨")
+
+                    extraFooter()
                 }
-
-                HStack(spacing: 6) {
-                    Slider(value: volume, in: volumeRange)
-                        .controlSize(.small)
-                        .disabled(isMuted.wrappedValue)
-
-                    Text(isMuted.wrappedValue ? "静音" : "\(Int((volume.wrappedValue * 100).rounded()))%")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(width: 36, alignment: .trailing)
-                        .onTapGesture(count: 2) {
-                            volume.wrappedValue = defaultVolume
-                        }
-                        .help("双击恢复默认音量")
-                }
-
-                extraFooter()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
             .frame(width: headerWidth, height: laneHeight, alignment: .leading)
             .background(headerColumnBackground)
 
@@ -418,7 +426,7 @@ struct TwoTrackStudioView: View {
         }
     }
 
-    // MARK: - Waveform Lanes with Subtle Beat Grid & Trim Overlay
+    // MARK: - Waveform Lanes
 
     private var backingLane: some View {
         GeometryReader { proxy in
@@ -441,7 +449,7 @@ struct TwoTrackStudioView: View {
                 } else {
                     emptyLanePlaceholder(
                         icon: "music.note",
-                        text: "拖拽伴奏文件到此处，或",
+                        text: "拖拽伴奏音频到此处，或",
                         buttonTitle: "导入伴奏…",
                         action: onImportBacking
                     )
@@ -470,15 +478,15 @@ struct TwoTrackStudioView: View {
 
                 if engine.isRecording {
                     let startX = width * CGFloat(engine.recordingStartTime / total)
-                    let recW = max(width * CGFloat(engine.recordingDuration / total), 10)
+                    let recW = max(width * CGFloat(engine.recordingDuration / total), 12)
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(.red.opacity(colorScheme == .dark ? 0.28 : 0.18))
+                        .fill(.red.opacity(colorScheme == .dark ? 0.24 : 0.14))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(.red.opacity(0.85), lineWidth: 1.5)
+                                .strokeBorder(.red.opacity(0.8), lineWidth: 1.5)
                         )
                         .overlay(alignment: .topLeading) {
-                            Text("正在录制…")
+                            Label("录制中", systemImage: "record.circle.fill")
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.red)
                                 .padding(.horizontal, 8)
@@ -503,7 +511,7 @@ struct TwoTrackStudioView: View {
                 } else {
                     emptyLanePlaceholder(
                         icon: "mic",
-                        text: "按 R 或点击下方「开始录歌」，录完可对比多遍并剪辑",
+                        text: "按 R 或点击下方「开始录歌」，录完可切换多遍对比",
                         buttonTitle: nil,
                         action: nil
                     )
@@ -531,26 +539,16 @@ struct TwoTrackStudioView: View {
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.callout)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.quaternary)
             Text(text)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.tertiary)
             if let buttonTitle, let action {
                 Button(buttonTitle, action: action)
                     .controlSize(.small)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
-                    style: StrokeStyle(lineWidth: 1, dash: [5, 4])
-                )
-                .padding(10)
-        )
     }
 
     private func laneGrid(width: CGFloat) -> some View {
@@ -576,14 +574,13 @@ struct TwoTrackStudioView: View {
                     let x = size.width * CGFloat(idx) / CGFloat(divisions)
                     path.move(to: CGPoint(x: x, y: size.height - 9))
                     path.addLine(to: CGPoint(x: x, y: size.height))
-                    // Sub-tick midpoint
                     let midX = x + (size.width / CGFloat(divisions)) * 0.5
                     if midX < size.width {
                         path.move(to: CGPoint(x: midX, y: size.height - 5))
                         path.addLine(to: CGPoint(x: midX, y: size.height))
                     }
                 }
-                context.stroke(path, with: .color(Color.primary.opacity(0.18)), lineWidth: 1)
+                context.stroke(path, with: .color(Color.primary.opacity(0.16)), lineWidth: 1)
             }
             .allowsHitTesting(false)
 
@@ -595,7 +592,7 @@ struct TwoTrackStudioView: View {
                     Text(formatTime(t))
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .offset(x: x + 5, y: -4)
+                        .offset(x: x + 5, y: -5)
                 }
             } else {
                 Text("时间轴")
@@ -615,7 +612,7 @@ struct TwoTrackStudioView: View {
                 .frame(width: 9, height: 10)
             Rectangle()
                 .fill(color)
-                .frame(width: 1.5, height: 24)
+                .frame(width: 1.5, height: 26)
         }
         .offset(x: width * CGFloat(ratio) - 4.5)
         .allowsHitTesting(false)
@@ -636,7 +633,7 @@ struct TwoTrackStudioView: View {
         let endRatio = min(max(engine.effectiveTrimEndTime / max(total, 0.001), startRatio), 1)
         let startX = width * CGFloat(startRatio)
         let endX = width * CGFloat(endRatio)
-        let dimColor = colorScheme == .dark ? Color.black.opacity(0.55) : Color.black.opacity(0.18)
+        let dimColor = colorScheme == .dark ? Color.black.opacity(0.55) : Color.black.opacity(0.16)
 
         return ZStack(alignment: .leading) {
             if startX > 0 {
@@ -730,19 +727,25 @@ private struct WaveformRegionView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(color.opacity(colorScheme == .dark ? 0.22 : 0.13))
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(color.opacity(colorScheme == .dark ? 0.20 : 0.11))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(color.opacity(colorScheme == .dark ? 0.58 : 0.42), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(color.opacity(colorScheme == .dark ? 0.52 : 0.36), lineWidth: 1)
                 )
 
             Canvas { context, size in
                 guard !peaks.isEmpty else { return }
                 let count = peaks.count
                 let barWidth = max(size.width / CGFloat(count), 1.0)
-                let midY = size.height * 0.54
-                let maxHalfH = size.height * 0.36
+                let midY = size.height * 0.55
+                let maxHalfH = size.height * 0.34
+
+                // Delicate center zero-crossing hairline
+                var centerLine = Path()
+                centerLine.move(to: CGPoint(x: 0, y: midY))
+                centerLine.addLine(to: CGPoint(x: size.width, y: midY))
+                context.stroke(centerLine, with: .color(color.opacity(0.18)), lineWidth: 0.5)
 
                 var path = Path()
                 for i in 0..<count {
@@ -753,13 +756,12 @@ private struct WaveformRegionView: View {
                 }
                 context.stroke(
                     path,
-                    with: .color(color.opacity(colorScheme == .dark ? 0.92 : 0.80)),
-                    lineWidth: max(barWidth * 0.52, 1.2)
+                    with: .color(color.opacity(colorScheme == .dark ? 0.90 : 0.78)),
+                    style: StrokeStyle(lineWidth: max(barWidth * 0.52, 1.4), lineCap: .round)
                 )
             }
             .padding(.horizontal, 6)
 
-            // Crisp DAW-style region header pill
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(color)
@@ -768,7 +770,7 @@ private struct WaveformRegionView: View {
                 .padding(.vertical, 2)
                 .background(
                     Capsule()
-                        .fill(colorScheme == .dark ? Color.black.opacity(0.42) : Color.white.opacity(0.78))
+                        .fill(colorScheme == .dark ? Color.black.opacity(0.45) : Color.white.opacity(0.82))
                 )
                 .padding(5)
         }

@@ -122,7 +122,17 @@ struct ContentView: View {
     // MARK: - Prominent Centered Monitor + Record Studio Dock
 
     private var centeredStudioDock: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
+            // Understated live status line above the dock
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: 7, height: 7)
+                Text(statusPromptText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             HStack(spacing: 14) {
                 // Big Primary Monitor Toggle
                 Button {
@@ -130,11 +140,11 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: engine.isMonitoring ? "mic.fill" : "mic.slash")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                         Text(engine.isMonitoring ? "监听中" : "开启监听")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 15.5, weight: .semibold))
                     }
-                    .frame(minWidth: 156, minHeight: 34)
+                    .frame(minWidth: 148, minHeight: 34)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(engine.isMonitoring ? .green : .accentColor)
@@ -147,11 +157,11 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: engine.isRecording ? "stop.fill" : "record.circle")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                         Text(engine.isRecording ? formatTime(engine.recordingDuration) : (engine.hasRecordedVocal ? "重录" : "开始录歌"))
-                            .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 15.5, weight: .semibold).monospacedDigit())
                     }
-                    .frame(minWidth: 156, minHeight: 34)
+                    .frame(minWidth: 148, minHeight: 34)
                 }
                 .buttonStyle(.glassProminent)
                 .tint(engine.isRecording ? .red : .orange)
@@ -183,16 +193,16 @@ struct ContentView: View {
                 .controlSize(.large)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.vertical, 13)
             .glassEffect(.regular, in: .capsule)
 
             // Centered subtle live mic input level bar
-            VStack(spacing: 5) {
+            VStack(spacing: 6) {
                 ProgressView(value: engine.isMonitoring ? engine.inputLevel : 0, total: 1.0)
                     .progressViewStyle(.linear)
                     .tint(engine.inputLevel > 0.85 ? .orange : .green)
                     .animation(.linear(duration: 0.05), value: engine.inputLevel)
-                    .frame(maxWidth: 380)
+                    .frame(maxWidth: 360)
 
                 if let warning = routeWarning {
                     Button {
@@ -206,6 +216,26 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    private var statusDotColor: Color {
+        if engine.isRecording { return .red }
+        if engine.isMonitoring { return .green }
+        if engine.isPlayingTimeline { return .blue }
+        return .secondary.opacity(0.4)
+    }
+
+    private var statusPromptText: String {
+        if engine.isRecording {
+            return "正在贴唱录制 · 按 R 停止"
+        }
+        if engine.isMonitoring {
+            return "低延迟监听中 · 按 R 录歌 · 按 M 关闭监听"
+        }
+        if engine.isPlayingTimeline {
+            return "双轨回放中 · 可实时调节左侧轨音量 · 空格暂停"
+        }
+        return "按 M 开启监听 · 按 R 开始录歌 · 空格播停"
     }
 
     // MARK: - Native Audio Route Popover (Moved Off Main Canvas)
@@ -335,7 +365,7 @@ struct ContentView: View {
                 }
             }
 
-            Section("人声效果") {
+            Section("电平与净化") {
                 inspectorSlider(
                     title: "人声音量",
                     valueText: engine.settings.formattedOutputVolume,
@@ -378,7 +408,9 @@ struct ContentView: View {
                     range: 0.0...1.0,
                     defaultValue: engine.settings.preset.defaultSettings().deEssAmount
                 )
+            }
 
+            Section("空间效果") {
                 inspectorSlider(
                     title: "混响",
                     valueText: engine.settings.formattedReverbPercent,
