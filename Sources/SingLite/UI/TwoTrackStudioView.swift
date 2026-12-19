@@ -18,6 +18,13 @@ struct TwoTrackStudioView: View {
         )
     }
 
+    private var takeBinding: Binding<Int> {
+        Binding(
+            get: { engine.selectedTakeIndex },
+            set: { engine.selectTake(at: $0) }
+        )
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Top timeline ruler & lightweight剪辑 toggle bar
@@ -132,10 +139,26 @@ struct TwoTrackStudioView: View {
                 canClear: engine.hasRecordedVocal && !engine.isRecording,
                 onClear: { engine.clearRecordedVocal() },
                 extraFooter: {
-                    Text(vocalTrackSubtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(vocalTrackSubtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 2)
+
+                        if engine.recordedTakesCount > 1 && !engine.isRecording {
+                            Picker("版本", selection: takeBinding) {
+                                ForEach(0..<engine.recordedTakesCount, id: \.self) { idx in
+                                    Text("Take \(idx + 1)").tag(idx)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .controlSize(.mini)
+                            .help("切换对比不同遍录音（播放中也可实时切换）")
+                        }
+                    }
                 }
             ) {
                 vocalLane
@@ -216,6 +239,17 @@ struct TwoTrackStudioView: View {
                 .padding(.leading, 4)
 
             Spacer()
+
+            if engine.canUndoTrim {
+                Button {
+                    engine.undoTrim()
+                } label: {
+                    Label("撤销裁剪", systemImage: "arrow.uturn.backward")
+                }
+                .controlSize(.small)
+                .disabled(engine.isRecording)
+                .help("撤销上一次应用裁剪 (⌘Z)")
+            }
 
             Button("重置") {
                 engine.resetTrimRange()

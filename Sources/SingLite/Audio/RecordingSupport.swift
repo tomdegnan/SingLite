@@ -569,7 +569,38 @@ nonisolated final class TwoTrackMixPlayer: @unchecked Sendable {
     }
 }
 
-/// Offline stereo mixdown exporter: renders Backing Track + Recorded Vocal with current track volumes & mutes to M4A.
+enum ExportAudioFormat: String, CaseIterable, Identifiable, Sendable {
+    case m4a
+    case wav
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .m4a: "M4A（高质量 AAC，体积小）"
+        case .wav: "WAV（无损 24-bit，适合进 Logic）"
+        }
+    }
+
+    var fileExtension: String { rawValue }
+}
+
+enum ExportAudioContent: String, CaseIterable, Identifiable, Sendable {
+    case fullMix
+    case vocalOnly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .fullMix: "伴奏 + 人声成品"
+        case .vocalOnly: "仅导出人声轨"
+        }
+    }
+}
+
+/// Offline stereo mixdown exporter: renders Backing Track + Recorded Vocal with current track volumes,
+/// mutes, anti-click micro-fades, optional 2s ending fade-out, and M4A or lossless WAV output.
 nonisolated enum OfflineMixExporter {
     @concurrent
     static func exportMix(
@@ -582,10 +613,14 @@ nonisolated enum OfflineMixExporter {
         autoAlignLatency: Bool,
         rangeStartFrame: Int = 0,
         rangeEndFrame: Int? = nil,
+        format: ExportAudioFormat = .m4a,
+        content: ExportAudioContent = .fullMix,
+        fadeOutEnding: Bool = false,
         sampleRate: Double,
         to destinationURL: URL
     ) async throws -> URL {
-        let fullFrames = max(backing?.frameCount ?? 0, vocal?.endFrame ?? 0)
+        let effectiveBacking: BackingTrackData? = (content == .fullMix) ? backing : nil
+        let fullFrames = max(effectiveBacking?.frameCount ?? 0, vocal?.endFrame ?? 0)
         let startF = min(max(rangeStartFrame, 0), fullFrames)
         let endF = min(max(rangeEndFrame ?? fullFrames, startF), fullFrames)
         let exportFrames = endF - startF
@@ -599,12 +634,26 @@ nonisolated enum OfflineMixExporter {
             try FileManager.default.removeItem(at: destinationURL)
         }
 
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 2,
-            AVEncoderBitRateKey: 256_000
-        ]
+        let settings: [String: Any]
+        switch format {
+        case .m4a:
+            settings = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 256_000
+            ]
+        case .wav:
+            settings = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 24,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false
+            ]
+        }
 
         let outFile = try AVAudioFile(
             forWriting: destinationURL,
@@ -613,7 +662,7 @@ nonisolated enum OfflineMixExporter {
             interleaved: false
         )
 
-        guard let format = AVAudioFormat(
+        guard let pcmFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: sampleRate,
             channels: 2,
@@ -623,16 +672,21 @@ nonisolated enum OfflineMixExporter {
         }
 
         let chunkSize = 16_384
-        guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunkSize)),
+        guard let pcmBuffer = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: AVAudioFrameCount(chunkSize)),
               let channels = pcmBuffer.floatChannelData else {
             throw NSError(domain: "com.singlite.export", code: -3, userInfo: [NSLocalizedDescriptionKey: "无法分配导出缓冲区"])
         }
 
-        let bVol: Float = isBackingMuted ? 0 : backingVolume
-        let vVol: Float = isVocalMuted ? 0 : vocalVolume
-        let bCount = backing?.frameCount ?? 0
+        let bVol: Float = (isBackingMuted || effectiveBacking == nil) ? 0 : backingVolume
+        let vVol: Float = (isVocalMuted && content == .fullMix) ? 0 : vocalVolume
+        let bCount = effectiveBacking?.frameCount ?? 0
         let vStart = vocal?.effectiveStartFrame(autoAlign: autoAlignLatency) ?? 0
         let vCount = vocal?.frameCount ?? 0
+
+        // Automatic 15 ms anti-click micro fade-in/out + optional 2.0 s smooth ending fade-out
+        let fadeInFrames = min(Int(sampleRate * 0.015), exportFrames / 4)
+        let fadeOutSeconds = fadeOutEnding ? 2.0 : 0.015
+        let fadeOutFrames = min(Int(sampleRate * fadeOutSeconds), exportFrames / 2)
 
         var cursor = startF
         while cursor < endF {
@@ -646,9 +700,9 @@ nonisolated enum OfflineMixExporter {
                 var mixL: Float = 0
                 var mixR: Float = 0
 
-                if let backing, pos < bCount, bVol > 0.0001 {
-                    mixL += backing.left[pos] * bVol
-                    mixR += backing.right[pos] * bVol
+                if let effectiveBacking, pos < bCount, bVol > 0.0001 {
+                    mixL += effectiveBacking.left[pos] * bVol
+                    mixR += effectiveBacking.right[pos] * bVol
                 }
                 if let vocal, vVol > 0.0001 {
                     let vIdx = pos - vStart
@@ -658,8 +712,22 @@ nonisolated enum OfflineMixExporter {
                     }
                 }
 
-                outL[i] = softLimit(mixL)
-                outR[i] = softLimit(mixR)
+                // Smooth fade envelope at clip boundaries (zero clicks/pops!)
+                var env: Float = 1.0
+                let relPos = pos - startF
+                if fadeInFrames > 0 && relPos < fadeInFrames {
+                    let t = Float(relPos) / Float(fadeInFrames)
+                    env *= t
+                }
+                let distFromEnd = (endF - 1) - pos
+                if fadeOutFrames > 0 && distFromEnd < fadeOutFrames {
+                    let t = Float(distFromEnd) / Float(fadeOutFrames)
+                    // Smooth equal-power-like cosine taper for natural fade-out
+                    env *= 0.5 - 0.5 * cosf(Float.pi * t)
+                }
+
+                outL[i] = softLimit(mixL * env)
+                outR[i] = softLimit(mixR * env)
             }
 
             try outFile.write(from: pcmBuffer)

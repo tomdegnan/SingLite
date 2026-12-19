@@ -494,6 +494,7 @@ final class VocalMonitorEngine {
 
     private enum DefaultsKey {
         static let preset = "singlite.preset"
+        static let customPresets = "singlite.customPresets"
         static let outputVolume = "singlite.outputVolume"
         static let gainDB = "singlite.gainDB"
         static let noiseReduction = "singlite.noiseReduction"
@@ -544,8 +545,14 @@ final class VocalMonitorEngine {
             guard settings != oldValue else { return }
             halSession?.update(settings: settings)
             persistSettings()
+            if !isApplyingCustomPreset {
+                activeCustomPresetID = nil
+            }
         }
     }
+
+    var customPresets: [CustomVocalPreset] = []
+    var activeCustomPresetID: UUID?
 
     // Track 1: Backing Track
     var backingTrackName: String?
@@ -569,8 +576,10 @@ final class VocalMonitorEngine {
         }
     }
 
-    // Track 2: Recorded Vocal Stem (post-recording adjustable!)
-    var hasRecordedVocal: Bool { recordedVocalData != nil }
+    // Track 2: Multi-Take Recorded Vocal Stems (Take 1 / Take 2 / Take 3...)
+    var recordedTakesCount: Int { recordedTakes.count }
+    var selectedTakeIndex: Int = 0
+    var hasRecordedVocal: Bool { currentRecordedVocal != nil }
     var recordedVocalStartTime: TimeInterval = 0
     var recordedVocalDuration: TimeInterval = 0
     var recordedVocalPeaks: [Float] = []
@@ -600,10 +609,11 @@ final class VocalMonitorEngine {
     var recordingStartTime: TimeInterval = 0
     var recordingDuration: TimeInterval = 0
 
-    // Lightweight Non-Destructive / Apply Trim Editing
+    // Lightweight Non-Destructive / Apply Trim Editing + Undo Stack
     var isEditMode = false
     var trimStartTime: TimeInterval = 0
     var trimEndTime: TimeInterval = 0
+    var canUndoTrim: Bool = false
 
     var effectiveTrimEndTime: TimeInterval {
         let total = timelineTotalDuration
@@ -628,7 +638,7 @@ final class VocalMonitorEngine {
     }
 
     var hasAnyTrackContent: Bool {
-        backingTrackName != nil || recordedVocalData != nil || isRecording
+        backingTrackName != nil || currentRecordedVocal != nil || isRecording
     }
 
     // Live Metering
@@ -645,19 +655,37 @@ final class VocalMonitorEngine {
         outputDevices.first { $0.uid == selectedOutputUID }
     }
 
+    private struct TrimSnapshot {
+        let originalBacking: BackingTrackData?
+        let loadedBacking: BackingTrackData?
+        let takes: [RecordedVocalData]
+        let selectedTakeIndex: Int
+        let trimStart: TimeInterval
+        let trimEnd: TimeInterval
+    }
+
     @ObservationIgnored private var halSession: DirectHALSession?
     @ObservationIgnored private var activeAggregateID: AudioDeviceID?
     @ObservationIgnored private var originalBackingTrack: BackingTrackData?
     @ObservationIgnored private var loadedBackingTrack: BackingTrackData?
     @ObservationIgnored private var backingSourceURL: URL?
     @ObservationIgnored private var pitchTask: Task<Void, Never>?
-    @ObservationIgnored private var recordedVocalData: RecordedVocalData?
+    @ObservationIgnored private var recordedTakes: [RecordedVocalData] = []
+    @ObservationIgnored private var trimUndoStack: [TrimSnapshot] = []
+    @ObservationIgnored private var isApplyingCustomPreset = false
     @ObservationIgnored private var activeStemRecorder: VocalStemRecorder?
     @ObservationIgnored private var mixPlayer: TwoTrackMixPlayer?
     @ObservationIgnored private var mixPollTask: Task<Void, Never>?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var restartTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var deviceListListenerBlock: AudioObjectPropertyListenerBlock?
+
+    private var currentRecordedVocal: RecordedVocalData? {
+        guard !recordedTakes.isEmpty, selectedTakeIndex >= 0, selectedTakeIndex < recordedTakes.count else {
+            return nil
+        }
+        return recordedTakes[selectedTakeIndex]
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -689,6 +717,11 @@ final class VocalMonitorEngine {
         let savedBufferRaw = defaults.integer(forKey: DefaultsKey.bufferSize)
         self.bufferSize = BufferSizeOption(rawValue: savedBufferRaw) ?? .frames32
 
+        if let data = defaults.data(forKey: DefaultsKey.customPresets),
+           let decoded = try? JSONDecoder().decode([CustomVocalPreset].self, from: data) {
+            self.customPresets = decoded
+        }
+
         refreshPermissionStatus()
         refreshDevices(initialLoad: true)
         registerHardwareDeviceListener()
@@ -716,10 +749,47 @@ final class VocalMonitorEngine {
     }
 
     func applyPreset(_ preset: VocalPreset) {
+        activeCustomPresetID = nil
         settings = preset.defaultSettings(
             preservingGainDB: settings.gainDB,
             outputVolume: settings.outputVolume
         )
+    }
+
+    func saveCurrentAsCustomPreset(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        if let existingIdx = customPresets.firstIndex(where: { $0.name == trimmed }) {
+            customPresets[existingIdx].settings = settings
+            activeCustomPresetID = customPresets[existingIdx].id
+        } else {
+            let created = CustomVocalPreset(name: trimmed, settings: settings)
+            customPresets.append(created)
+            activeCustomPresetID = created.id
+        }
+        persistCustomPresets()
+    }
+
+    func applyCustomPreset(_ preset: CustomVocalPreset) {
+        isApplyingCustomPreset = true
+        settings = preset.settings
+        activeCustomPresetID = preset.id
+        isApplyingCustomPreset = false
+    }
+
+    func deleteCustomPreset(id: UUID) {
+        customPresets.removeAll { $0.id == id }
+        if activeCustomPresetID == id {
+            activeCustomPresetID = nil
+        }
+        persistCustomPresets()
+    }
+
+    private func persistCustomPresets() {
+        if let data = try? JSONEncoder().encode(customPresets) {
+            UserDefaults.standard.set(data, forKey: DefaultsKey.customPresets)
+        }
     }
 
     // MARK: - Track 1: Backing Track
@@ -821,7 +891,7 @@ final class VocalMonitorEngine {
         backingPeaks = []
         backingPitchSemitones = 0
         isPitchShifting = false
-        if recordedVocalData == nil {
+        if currentRecordedVocal == nil {
             timelineCurrentTime = 0
             trimStartTime = 0
             trimEndTime = 0
@@ -829,18 +899,49 @@ final class VocalMonitorEngine {
         }
     }
 
+    func selectTake(at index: Int) {
+        guard index >= 0, index < recordedTakes.count, index != selectedTakeIndex else { return }
+        let wasPlaying = mixPlayer?.isPlaying.load(ordering: .acquiring) ?? false
+        selectedTakeIndex = index
+        syncSelectedTakeMetadata()
+        lastExportedURL = nil
+
+        if wasPlaying {
+            stopMixPlayback()
+            Task {
+                await playTimeline()
+            }
+        }
+    }
+
     func clearRecordedVocal() {
         stopMixPlayback()
-        recordedVocalData = nil
-        recordedVocalStartTime = 0
-        recordedVocalDuration = 0
-        recordedVocalPeaks = []
+        guard !recordedTakes.isEmpty, selectedTakeIndex >= 0, selectedTakeIndex < recordedTakes.count else { return }
+        recordedTakes.remove(at: selectedTakeIndex)
+        if recordedTakes.isEmpty {
+            selectedTakeIndex = 0
+        } else {
+            selectedTakeIndex = min(selectedTakeIndex, recordedTakes.count - 1)
+        }
+        syncSelectedTakeMetadata()
         lastExportedURL = nil
-        if loadedBackingTrack == nil {
+        if loadedBackingTrack == nil && recordedTakes.isEmpty {
             timelineCurrentTime = 0
             trimStartTime = 0
             trimEndTime = 0
             isEditMode = false
+        }
+    }
+
+    private func syncSelectedTakeMetadata() {
+        if let vocal = currentRecordedVocal {
+            recordedVocalStartTime = vocal.startTime
+            recordedVocalDuration = vocal.duration
+            recordedVocalPeaks = vocal.waveformPeaks
+        } else {
+            recordedVocalStartTime = 0
+            recordedVocalDuration = 0
+            recordedVocalPeaks = []
         }
     }
 
@@ -876,19 +977,34 @@ final class VocalMonitorEngine {
         trimEndTime = timelineTotalDuration
     }
 
-    /// Destructively crops both Backing Track and Recorded Vocal Track to `[trimStartTime, effectiveTrimEndTime]`.
+    /// Destructively crops both Backing Track and all Recorded Vocal Takes to `[trimStartTime, effectiveTrimEndTime]`,
+    /// saving an undo snapshot so `⌘Z` can restore immediately.
     func applyTrimToTracks() {
         guard hasActiveTrim, !isRecording else { return }
         stopMixPlayback()
 
-        let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
+        let sr = currentRecordedVocal?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
         let startFrame = Int(trimStartTime * sr)
         let endFrame = Int(effectiveTrimEndTime * sr)
         guard endFrame > startFrame else { return }
 
+        // Push undo snapshot (capped at 5 steps)
+        let snapshot = TrimSnapshot(
+            originalBacking: originalBackingTrack,
+            loadedBacking: loadedBackingTrack,
+            takes: recordedTakes,
+            selectedTakeIndex: selectedTakeIndex,
+            trimStart: trimStartTime,
+            trimEnd: effectiveTrimEndTime
+        )
+        trimUndoStack.append(snapshot)
+        if trimUndoStack.count > 5 {
+            trimUndoStack.removeFirst()
+        }
+        canUndoTrim = !trimUndoStack.isEmpty
+
         if let orig = originalBackingTrack {
-            let trimmedOrig = orig.trimmed(fromFrame: startFrame, toFrame: endFrame)
-            originalBackingTrack = trimmedOrig
+            originalBackingTrack = orig.trimmed(fromFrame: startFrame, toFrame: endFrame)
         }
         if let loaded = loadedBackingTrack {
             let trimmedLoaded = loaded.trimmed(fromFrame: startFrame, toFrame: endFrame)
@@ -899,23 +1015,46 @@ final class VocalMonitorEngine {
                 session.setBackingTrack(trimmedLoaded, playhead: 0)
             }
         }
-        if let vocal = recordedVocalData {
-            if let trimmedVocal = vocal.trimmed(timelineStart: startFrame, timelineEnd: endFrame, autoAlign: autoAlignLatency) {
-                recordedVocalData = trimmedVocal
-                recordedVocalStartTime = trimmedVocal.startTime
-                recordedVocalDuration = trimmedVocal.duration
-                recordedVocalPeaks = trimmedVocal.waveformPeaks
-            } else {
-                recordedVocalData = nil
-                recordedVocalStartTime = 0
-                recordedVocalDuration = 0
-                recordedVocalPeaks = []
+
+        if !recordedTakes.isEmpty {
+            recordedTakes = recordedTakes.compactMap { take in
+                take.trimmed(timelineStart: startFrame, timelineEnd: endFrame, autoAlign: autoAlignLatency)
             }
+            if recordedTakes.isEmpty {
+                selectedTakeIndex = 0
+            } else {
+                selectedTakeIndex = min(selectedTakeIndex, recordedTakes.count - 1)
+            }
+            syncSelectedTakeMetadata()
         }
 
         timelineCurrentTime = 0
         trimStartTime = 0
         trimEndTime = timelineTotalDuration
+        lastExportedURL = nil
+    }
+
+    func undoTrim() {
+        guard !isRecording, let snapshot = trimUndoStack.popLast() else { return }
+        stopMixPlayback()
+        canUndoTrim = !trimUndoStack.isEmpty
+
+        originalBackingTrack = snapshot.originalBacking
+        loadedBackingTrack = snapshot.loadedBacking
+        if let loaded = snapshot.loadedBacking {
+            backingDuration = loaded.duration
+            backingPeaks = loaded.waveformPeaks
+            if let session = halSession {
+                session.setBackingTrack(loaded, playhead: 0)
+            }
+        }
+        recordedTakes = snapshot.takes
+        selectedTakeIndex = snapshot.selectedTakeIndex
+        syncSelectedTakeMetadata()
+
+        trimStartTime = snapshot.trimStart
+        trimEndTime = snapshot.trimEnd
+        timelineCurrentTime = snapshot.trimStart
         lastExportedURL = nil
     }
 
@@ -936,12 +1075,12 @@ final class VocalMonitorEngine {
         errorMessage = nil
 
         // Case A: We have a recorded vocal stem -> Play 2-Track Mix Review (with live adjustable Backing + Vocal volumes!)
-        if recordedVocalData != nil {
+        if let vocal = currentRecordedVocal {
             if isMonitoring {
                 stopMonitoring()
             }
-            let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
-            let player = TwoTrackMixPlayer(backing: loadedBackingTrack, vocal: recordedVocalData, sampleRate: sr)
+            let sr = vocal.sampleRate
+            let player = TwoTrackMixPlayer(backing: loadedBackingTrack, vocal: vocal, sampleRate: sr)
             player.backingVolumeBits.store(Float(backingVolume).bitPattern, ordering: .relaxed)
             player.vocalVolumeBits.store(Float(recordedVocalVolume).bitPattern, ordering: .relaxed)
             player.isBackingMuted.store(isBackingMuted, ordering: .relaxed)
@@ -993,7 +1132,7 @@ final class VocalMonitorEngine {
         timelineCurrentTime = clamped
 
         if let player = mixPlayer {
-            let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
+            let sr = currentRecordedVocal?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
             player.playheadFrame.store(Int(clamped * sr), ordering: .relaxed)
         }
         if let track = loadedBackingTrack {
@@ -1072,10 +1211,9 @@ final class VocalMonitorEngine {
         if let recorder = activeStemRecorder {
             activeStemRecorder = nil
             let stem = await recorder.finish()
-            recordedVocalData = stem
-            recordedVocalStartTime = stem.startTime
-            recordedVocalDuration = stem.duration
-            recordedVocalPeaks = stem.waveformPeaks
+            recordedTakes.append(stem)
+            selectedTakeIndex = recordedTakes.count - 1
+            syncSelectedTakeMetadata()
             recordedVocalVolume = 1.0
             isVocalMuted = false
             // Expand trimEndTime if the new recording extends beyond the previous range
@@ -1084,32 +1222,41 @@ final class VocalMonitorEngine {
             }
             // Rewind playhead to where this take started so pressing Play immediately previews it!
             timelineCurrentTime = stem.startTime
-            Self.logger.info("Captured vocal stem: \(stem.duration)s starting at \(stem.startTime)s")
+            Self.logger.info("Captured vocal Take \(self.recordedTakes.count): \(stem.duration)s starting at \(stem.startTime)s")
         }
     }
 
-    // MARK: - Offline Export Final Mix (.m4a)
+    // MARK: - Offline Export Final Mix (.m4a / .wav / Vocal Only)
 
-    func suggestedExportFileName() -> String {
+    func suggestedExportFileName(
+        format: ExportAudioFormat = .m4a,
+        content: ExportAudioContent = .fullMix
+    ) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         let stamp = formatter.string(from: Date())
         let base = backingTrackName ?? "清唱"
-        return "\(base)_贴唱_\(stamp).m4a"
+        let suffix = (content == .vocalOnly) ? "纯人声" : "贴唱"
+        return "\(base)_\(suffix)_\(stamp).\(format.fileExtension)"
     }
 
-    func exportFinalMix(to destinationURL: URL) async {
+    func exportFinalMix(
+        to destinationURL: URL,
+        format: ExportAudioFormat = .m4a,
+        content: ExportAudioContent = .fullMix,
+        fadeOutEnding: Bool = false
+    ) async {
         errorMessage = nil
         isExporting = true
         defer { isExporting = false }
 
-        let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
+        let sr = currentRecordedVocal?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
         let startF = hasActiveTrim ? Int(trimStartTime * sr) : 0
         let endF: Int? = hasActiveTrim ? Int(effectiveTrimEndTime * sr) : nil
         do {
             let exported = try await OfflineMixExporter.exportMix(
                 backing: loadedBackingTrack,
-                vocal: recordedVocalData,
+                vocal: currentRecordedVocal,
                 backingVolume: Float(backingVolume),
                 vocalVolume: Float(recordedVocalVolume),
                 isBackingMuted: isBackingMuted,
@@ -1117,11 +1264,14 @@ final class VocalMonitorEngine {
                 autoAlignLatency: autoAlignLatency,
                 rangeStartFrame: startF,
                 rangeEndFrame: endF,
+                format: format,
+                content: content,
+                fadeOutEnding: fadeOutEnding,
                 sampleRate: sr,
                 to: destinationURL
             )
             lastExportedURL = exported
-            Self.logger.info("Exported 2-track mix to \(exported.lastPathComponent, privacy: .public)")
+            Self.logger.info("Exported \(format.rawValue) (\(content.rawValue)) to \(exported.lastPathComponent, privacy: .public)")
         } catch {
             errorMessage = "导出失败：\(error.localizedDescription)"
             Self.logger.error("Export failed: \(error.localizedDescription, privacy: .public)")

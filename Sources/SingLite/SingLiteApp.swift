@@ -80,6 +80,12 @@ struct SingLiteApp: App {
                 .keyboardShortcut("o", modifiers: [])
                 .disabled(!engine.hasAnyTrackContent || engine.isRecording)
 
+                Button("撤销裁剪") {
+                    engine.undoTrim()
+                }
+                .keyboardShortcut("z", modifiers: [.command])
+                .disabled(!engine.canUndoTrim || engine.isRecording)
+
                 Divider()
 
                 Button("导入伴奏轨…") {

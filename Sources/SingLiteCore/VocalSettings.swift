@@ -18,7 +18,7 @@ public enum BufferSizeOption: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public enum VocalPreset: String, CaseIterable, Identifiable, Sendable {
+public enum VocalPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     case ktv
     case concert
     case studio
@@ -164,7 +164,7 @@ public struct ZeroLatencyCompressorSpec: Equatable, Sendable {
     }
 }
 
-public struct VocalSettings: Equatable, Sendable {
+public struct VocalSettings: Equatable, Codable, Sendable {
     public static let minGainDB: Double = -12.0
     public static let maxGainDB: Double = 18.0
     public static let minOutputVolume: Double = 0.0
@@ -278,5 +278,17 @@ public struct VocalSettings: Equatable, Sendable {
 
     public var formattedEchoPercent: String {
         "\(Int((echoAmount * 100).rounded()))%"
+    }
+}
+
+public struct CustomVocalPreset: Identifiable, Equatable, Codable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var settings: VocalSettings
+
+    public init(id: UUID = UUID(), name: String, settings: VocalSettings) {
+        self.id = id
+        self.name = name
+        self.settings = settings
     }
 }

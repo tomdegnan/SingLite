@@ -37,6 +37,25 @@ struct VocalSettingsTests {
         #expect(dry.echoAmount == 0.0)
     }
 
+    @Test func `custom vocal preset encodes and decodes cleanly`() throws {
+        let custom = CustomVocalPreset(
+            name: "我的 KTV 声线",
+            settings: VocalSettings(
+                preset: .concert,
+                outputVolume: 1.22,
+                gainDB: 5.1,
+                noiseReduction: 0.63,
+                compressorAmount: 0.61,
+                deEssAmount: 0.70,
+                reverbAmount: 0.07,
+                echoAmount: 0.17
+            )
+        )
+        let data = try JSONEncoder().encode([custom])
+        let decoded = try JSONDecoder().decode([CustomVocalPreset].self, from: data)
+        #expect(decoded == [custom])
+    }
+
     @Test func `noise reduction attenuates quiet room hiss while passing loud vocal`() {
         let processor = VocalProcessor(sampleRate: 48_000)
 

@@ -8,13 +8,12 @@ struct ContentView: View {
     @State private var isPinnedOnTop = false
     @State private var showInspector = true
     @State private var showAudioRoutePopover = false
-
-    private var presetBinding: Binding<VocalPreset> {
-        Binding(
-            get: { engine.settings.preset },
-            set: { engine.applyPreset($0) }
-        )
-    }
+    @State private var showSavePresetPopover = false
+    @State private var newPresetName = ""
+    @State private var showExportSheet = false
+    @State private var exportFormat: ExportAudioFormat = .m4a
+    @State private var exportContent: ExportAudioContent = .fullMix
+    @State private var exportFadeOutEnding = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,12 +86,12 @@ struct ContentView: View {
                 .help("导入本地伴奏轨 (⌘O)")
 
                 Button {
-                    presentExportPanel()
+                    showExportSheet = true
                 } label: {
-                    Label("导出 M4A", systemImage: "square.and.arrow.up")
+                    Label("导出", systemImage: "square.and.arrow.up")
                 }
                 .disabled(!engine.hasRecordedVocal || engine.isRecording || engine.isExporting)
-                .help("按当前双轨音量与裁剪区间导出成品 .m4a (⌘E)")
+                .help("导出成品 M4A / 无损 WAV / 仅人声轨 (⌘E)")
 
                 Toggle(isOn: $isPinnedOnTop) {
                     Label("窗口置顶", systemImage: isPinnedOnTop ? "pin.fill" : "pin")
@@ -113,7 +112,10 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .singLiteExportMix)) { _ in
             guard engine.hasRecordedVocal, !engine.isRecording, !engine.isExporting else { return }
-            presentExportPanel()
+            showExportSheet = true
+        }
+        .sheet(isPresented: $showExportSheet) {
+            exportOptionsSheet
         }
     }
 
@@ -268,16 +270,73 @@ struct ContentView: View {
     private var vocalInspector: some View {
         Form {
             Section("人声预设") {
-                Picker("预设", selection: presetBinding) {
-                    ForEach(VocalPreset.allCases) { preset in
-                        Text(preset.title).tag(preset)
+                Menu {
+                    Section("内置预设") {
+                        ForEach(VocalPreset.allCases) { preset in
+                            Button {
+                                engine.applyPreset(preset)
+                            } label: {
+                                if engine.activeCustomPresetID == nil && engine.settings.preset == preset {
+                                    Label(preset.title, systemImage: "checkmark")
+                                } else {
+                                    Text(preset.title)
+                                }
+                            }
+                        }
+                    }
+
+                    if !engine.customPresets.isEmpty {
+                        Section("我的预设") {
+                            ForEach(engine.customPresets) { custom in
+                                Button {
+                                    engine.applyCustomPreset(custom)
+                                } label: {
+                                    if engine.activeCustomPresetID == custom.id {
+                                        Label(custom.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(custom.name)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Text("预设")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(activePresetDisplayName)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .pickerStyle(.menu)
 
-                Text(engine.settings.preset.subtitle)
+                Text(activePresetSubtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                HStack(spacing: 8) {
+                    Button {
+                        newPresetName = activeCustomPreset?.name ?? "我的声线"
+                        showSavePresetPopover = true
+                    } label: {
+                        Label("存为预设…", systemImage: "plus.circle")
+                    }
+                    .controlSize(.small)
+                    .popover(isPresented: $showSavePresetPopover, arrowEdge: .bottom) {
+                        savePresetPopoverContent
+                    }
+
+                    Spacer()
+
+                    if let custom = activeCustomPreset {
+                        Button(role: .destructive) {
+                            engine.deleteCustomPreset(id: custom.id)
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                        .controlSize(.small)
+                    }
+                }
             }
 
             Section("人声效果") {
@@ -432,11 +491,116 @@ struct ContentView: View {
         }
     }
 
-    private func presentExportPanel() {
+    private var activeCustomPreset: CustomVocalPreset? {
+        guard let id = engine.activeCustomPresetID else { return nil }
+        return engine.customPresets.first { $0.id == id }
+    }
+
+    private var activePresetDisplayName: String {
+        activeCustomPreset?.name ?? engine.settings.preset.title
+    }
+
+    private var activePresetSubtitle: String {
+        if activeCustomPreset != nil {
+            return "已保存的自定义人声预设（基于 \(engine.settings.preset.title) 声场）"
+        }
+        return engine.settings.preset.subtitle
+    }
+
+    private var savePresetPopoverContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("保存为自定义预设")
+                .font(.headline)
+
+            TextField("例如：我的 KTV 声线", text: $newPresetName)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    commitSaveCustomPreset()
+                }
+
+            HStack {
+                Spacer()
+                Button("取消") {
+                    showSavePresetPopover = false
+                }
+                Button("保存") {
+                    commitSaveCustomPreset()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(14)
+        .frame(width: 240)
+    }
+
+    private func commitSaveCustomPreset() {
+        let trimmed = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        engine.saveCurrentAsCustomPreset(name: trimmed)
+        showSavePresetPopover = false
+    }
+
+    private var exportOptionsSheet: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section("导出设置") {
+                    Picker("音频格式", selection: $exportFormat) {
+                        ForEach(ExportAudioFormat.allCases) { fmt in
+                            Text(fmt.title).tag(fmt)
+                        }
+                    }
+
+                    Picker("导出内容", selection: $exportContent) {
+                        ForEach(ExportAudioContent.allCases) { content in
+                            Text(content.title).tag(content)
+                        }
+                    }
+                    .disabled(engine.backingTrackName == nil)
+
+                    Toggle("结尾 2 秒渐弱淡出", isOn: $exportFadeOutEnding)
+
+                    Text("导出时会自动在头尾加入 15 ms 防爆音微淡入淡出；若设置了裁剪区间，仅导出选区内容。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("取消") {
+                    showExportSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("选择保存位置…") {
+                    showExportSheet = false
+                    presentExportPanel(
+                        format: exportFormat,
+                        content: engine.backingTrackName == nil ? .vocalOnly : exportContent,
+                        fadeOutEnding: exportFadeOutEnding
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(14)
+        }
+        .frame(width: 400, height: 270)
+    }
+
+    private func presentExportPanel(
+        format: ExportAudioFormat,
+        content: ExportAudioContent,
+        fadeOutEnding: Bool
+    ) {
         let panel = NSSavePanel()
-        panel.title = "导出贴唱成品"
-        panel.nameFieldStringValue = engine.suggestedExportFileName()
-        panel.allowedContentTypes = [.mpeg4Audio]
+        panel.title = content == .vocalOnly ? "导出纯人声轨" : "导出贴唱成品"
+        panel.nameFieldStringValue = engine.suggestedExportFileName(format: format, content: content)
+        panel.allowedContentTypes = format == .wav ? [.wav] : [.mpeg4Audio]
 
         if let musicDir = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first {
             let folder = musicDir.appendingPathComponent("SingLite Recordings", isDirectory: true)
@@ -446,7 +610,12 @@ struct ContentView: View {
 
         if panel.runModal() == .OK, let url = panel.url {
             Task {
-                await engine.exportFinalMix(to: url)
+                await engine.exportFinalMix(
+                    to: url,
+                    format: format,
+                    content: content,
+                    fadeOutEnding: fadeOutEnding
+                )
             }
         }
     }
