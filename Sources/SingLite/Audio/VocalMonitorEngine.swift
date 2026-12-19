@@ -576,10 +576,8 @@ final class VocalMonitorEngine {
         }
     }
 
-    // Track 2: Multi-Take Recorded Vocal Stems (Take 1 / Take 2 / Take 3...)
-    var recordedTakesCount: Int { recordedTakes.count }
-    var selectedTakeIndex: Int = 0
-    var hasRecordedVocal: Bool { currentRecordedVocal != nil }
+    // Track 2: Single Clean Recorded Vocal Track
+    var hasRecordedVocal: Bool { recordedVocalData != nil }
     var recordedVocalStartTime: TimeInterval = 0
     var recordedVocalDuration: TimeInterval = 0
     var recordedVocalPeaks: [Float] = []
@@ -641,7 +639,7 @@ final class VocalMonitorEngine {
     }
 
     var hasAnyTrackContent: Bool {
-        backingTrackName != nil || currentRecordedVocal != nil || isRecording
+        backingTrackName != nil || recordedVocalData != nil || isRecording
     }
 
     // Live Metering
@@ -661,8 +659,7 @@ final class VocalMonitorEngine {
     private struct TrimSnapshot {
         let originalBacking: BackingTrackData?
         let loadedBacking: BackingTrackData?
-        let takes: [RecordedVocalData]
-        let selectedTakeIndex: Int
+        let vocal: RecordedVocalData?
         let trimStart: TimeInterval
         let trimEnd: TimeInterval
     }
@@ -673,7 +670,7 @@ final class VocalMonitorEngine {
     @ObservationIgnored private var loadedBackingTrack: BackingTrackData?
     @ObservationIgnored private var backingSourceURL: URL?
     @ObservationIgnored private var pitchTask: Task<Void, Never>?
-    @ObservationIgnored private var recordedTakes: [RecordedVocalData] = []
+    @ObservationIgnored private var recordedVocalData: RecordedVocalData?
     @ObservationIgnored private var trimUndoStack: [TrimSnapshot] = []
     @ObservationIgnored private var isApplyingCustomPreset = false
     @ObservationIgnored private var activeStemRecorder: VocalStemRecorder?
@@ -682,13 +679,6 @@ final class VocalMonitorEngine {
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var restartTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var deviceListListenerBlock: AudioObjectPropertyListenerBlock?
-
-    private var currentRecordedVocal: RecordedVocalData? {
-        guard !recordedTakes.isEmpty, selectedTakeIndex >= 0, selectedTakeIndex < recordedTakes.count else {
-            return nil
-        }
-        return recordedTakes[selectedTakeIndex]
-    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -894,41 +884,20 @@ final class VocalMonitorEngine {
         backingPeaks = []
         backingPitchSemitones = 0
         isPitchShifting = false
-        if currentRecordedVocal == nil {
+        if recordedVocalData == nil {
             timelineCurrentTime = 0
             trimStartTime = 0
             trimEndTime = 0
             isEditMode = false
-        }
-    }
-
-    func selectTake(at index: Int) {
-        guard index >= 0, index < recordedTakes.count, index != selectedTakeIndex else { return }
-        let wasPlaying = mixPlayer?.isPlaying.load(ordering: .acquiring) ?? false
-        selectedTakeIndex = index
-        syncSelectedTakeMetadata()
-        lastExportedURL = nil
-
-        if wasPlaying {
-            stopMixPlayback()
-            Task {
-                await playTimeline()
-            }
         }
     }
 
     func clearRecordedVocal() {
         stopMixPlayback()
-        guard !recordedTakes.isEmpty, selectedTakeIndex >= 0, selectedTakeIndex < recordedTakes.count else { return }
-        recordedTakes.remove(at: selectedTakeIndex)
-        if recordedTakes.isEmpty {
-            selectedTakeIndex = 0
-        } else {
-            selectedTakeIndex = min(selectedTakeIndex, recordedTakes.count - 1)
-        }
-        syncSelectedTakeMetadata()
+        recordedVocalData = nil
+        syncRecordedVocalMetadata()
         lastExportedURL = nil
-        if loadedBackingTrack == nil && recordedTakes.isEmpty {
+        if loadedBackingTrack == nil {
             timelineCurrentTime = 0
             trimStartTime = 0
             trimEndTime = 0
@@ -936,8 +905,8 @@ final class VocalMonitorEngine {
         }
     }
 
-    private func syncSelectedTakeMetadata() {
-        if let vocal = currentRecordedVocal {
+    private func syncRecordedVocalMetadata() {
+        if let vocal = recordedVocalData {
             recordedVocalStartTime = vocal.startTime
             recordedVocalDuration = vocal.duration
             recordedVocalPeaks = vocal.waveformPeaks
@@ -986,17 +955,15 @@ final class VocalMonitorEngine {
         guard hasActiveTrim, !isRecording else { return }
         stopMixPlayback()
 
-        let sr = currentRecordedVocal?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
+        let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
         let startFrame = Int(trimStartTime * sr)
         let endFrame = Int(effectiveTrimEndTime * sr)
         guard endFrame > startFrame else { return }
 
-        // Push undo snapshot (capped at 5 steps)
         let snapshot = TrimSnapshot(
             originalBacking: originalBackingTrack,
             loadedBacking: loadedBackingTrack,
-            takes: recordedTakes,
-            selectedTakeIndex: selectedTakeIndex,
+            vocal: recordedVocalData,
             trimStart: trimStartTime,
             trimEnd: effectiveTrimEndTime
         )
@@ -1019,16 +986,9 @@ final class VocalMonitorEngine {
             }
         }
 
-        if !recordedTakes.isEmpty {
-            recordedTakes = recordedTakes.compactMap { take in
-                take.trimmed(timelineStart: startFrame, timelineEnd: endFrame, autoAlign: autoAlignLatency)
-            }
-            if recordedTakes.isEmpty {
-                selectedTakeIndex = 0
-            } else {
-                selectedTakeIndex = min(selectedTakeIndex, recordedTakes.count - 1)
-            }
-            syncSelectedTakeMetadata()
+        if let vocal = recordedVocalData {
+            recordedVocalData = vocal.trimmed(timelineStart: startFrame, timelineEnd: endFrame, autoAlign: autoAlignLatency)
+            syncRecordedVocalMetadata()
         }
 
         timelineCurrentTime = 0
@@ -1051,9 +1011,8 @@ final class VocalMonitorEngine {
                 session.setBackingTrack(loaded, playhead: 0)
             }
         }
-        recordedTakes = snapshot.takes
-        selectedTakeIndex = snapshot.selectedTakeIndex
-        syncSelectedTakeMetadata()
+        recordedVocalData = snapshot.vocal
+        syncRecordedVocalMetadata()
 
         trimStartTime = snapshot.trimStart
         trimEndTime = snapshot.trimEnd
@@ -1077,11 +1036,20 @@ final class VocalMonitorEngine {
         guard !isRecording else { return }
         errorMessage = nil
 
-        // Case A: We have a recorded vocal stem -> Play 2-Track Mix Review (with live adjustable Backing + Vocal volumes!)
-        if let vocal = currentRecordedVocal {
-            if isMonitoring {
-                stopMonitoring()
+        // Crystal-clear Sing vs Review logic:
+        // 1. If Live Monitoring is ON -> ALWAYS play backing track through low-latency HAL so you can sing along freely!
+        if isMonitoring {
+            guard let track = loadedBackingTrack, let session = halSession else { return }
+            if timelineCurrentTime >= track.duration - 0.1 {
+                seekTimeline(to: 0)
             }
+            session.isPlayingBacking.store(true, ordering: .releasing)
+            isPlayingTimeline = true
+            return
+        }
+
+        // 2. If Live Monitoring is OFF and a recording exists -> Review 2-track mix (backing + recorded vocal)!
+        if let vocal = recordedVocalData {
             let sr = vocal.sampleRate
             let player = TwoTrackMixPlayer(backing: loadedBackingTrack, vocal: vocal, sampleRate: sr)
             player.backingVolumeBits.store(Float(backingVolume).bitPattern, ordering: .relaxed)
@@ -1104,19 +1072,15 @@ final class VocalMonitorEngine {
                 isPlayingTimeline = true
                 startMixPollLoop(sampleRate: sr)
             } catch {
-                errorMessage = "双轨回放失败：\(error.localizedDescription)"
+                errorMessage = "回放失败：\(error.localizedDescription)"
             }
             return
         }
 
-        // Case B: Only a backing track is loaded (practice / sing along live)
+        // 3. Otherwise (no recording yet, monitoring off) -> turn on monitoring and play backing track so you can sing right away!
         guard let track = loadedBackingTrack else { return }
-        if !isMonitoring {
-            await startMonitoring()
-            guard isMonitoring else { return }
-        }
-        guard let session = halSession else { return }
-
+        await startMonitoring()
+        guard isMonitoring, let session = halSession else { return }
         if timelineCurrentTime >= track.duration - 0.1 {
             seekTimeline(to: 0)
         }
@@ -1135,7 +1099,7 @@ final class VocalMonitorEngine {
         timelineCurrentTime = clamped
 
         if let player = mixPlayer {
-            let sr = currentRecordedVocal?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
+            let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
             player.playheadFrame.store(Int(clamped * sr), ordering: .relaxed)
         }
         if let track = loadedBackingTrack {
@@ -1214,18 +1178,20 @@ final class VocalMonitorEngine {
         if let recorder = activeStemRecorder {
             activeStemRecorder = nil
             let stem = await recorder.finish()
-            recordedTakes.append(stem)
-            selectedTakeIndex = recordedTakes.count - 1
-            syncSelectedTakeMetadata()
+            recordedVocalData = stem
+            syncRecordedVocalMetadata()
             recordedVocalVolume = 1.0
             isVocalMuted = false
-            // Expand trimEndTime if the new recording extends beyond the previous range
             if trimEndTime < timelineTotalDuration {
                 trimEndTime = timelineTotalDuration
             }
-            // Rewind playhead to where this take started so pressing Play immediately previews it!
             timelineCurrentTime = stem.startTime
-            Self.logger.info("Captured vocal Take \(self.recordedTakes.count): \(stem.duration)s starting at \(stem.startTime)s")
+            // Turn off live mic monitoring after finishing a recording so pressing Space immediately reviews your take!
+            teardownSession()
+            isMonitoring = false
+            inputLevel = 0.0
+            gainReductionDB = 0.0
+            Self.logger.info("Captured vocal recording: \(stem.duration)s starting at \(stem.startTime)s")
         }
     }
 
@@ -1253,13 +1219,13 @@ final class VocalMonitorEngine {
         isExporting = true
         defer { isExporting = false }
 
-        let sr = currentRecordedVocal?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
+        let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
         let startF = hasActiveTrim ? Int(trimStartTime * sr) : 0
         let endF: Int? = hasActiveTrim ? Int(effectiveTrimEndTime * sr) : nil
         do {
             let exported = try await OfflineMixExporter.exportMix(
                 backing: loadedBackingTrack,
-                vocal: currentRecordedVocal,
+                vocal: recordedVocalData,
                 backingVolume: Float(backingVolume),
                 vocalVolume: Float(recordedVocalVolume),
                 isBackingMuted: isBackingMuted,

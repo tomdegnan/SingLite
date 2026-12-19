@@ -19,13 +19,6 @@ struct TwoTrackStudioView: View {
         )
     }
 
-    private var takeBinding: Binding<Int> {
-        Binding(
-            get: { engine.selectedTakeIndex },
-            set: { engine.selectTake(at: $0) }
-        )
-    }
-
     // Adaptive surface tokens for Light & Dark Mode
     private var cardBackground: Color {
         colorScheme == .dark
@@ -165,42 +158,8 @@ struct TwoTrackStudioView: View {
 
             Divider()
 
-            // Track 2: Recorded Vocal Track
-            trackRow(
-                title: "人声轨",
-                icon: engine.isRecording ? "record.circle.fill" : "mic.fill",
-                accent: engine.isRecording ? .red : .green,
-                isMuted: $engine.isVocalMuted,
-                volume: $engine.recordedVocalVolume,
-                volumeRange: 0.0...2.0,
-                defaultVolume: 1.0,
-                canClear: engine.hasRecordedVocal && !engine.isRecording,
-                onClear: { engine.clearRecordedVocal() },
-                extraFooter: {
-                    HStack(spacing: 6) {
-                        Text(vocalTrackSubtitle)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-
-                        Spacer(minLength: 2)
-
-                        if engine.recordedTakesCount > 1 && !engine.isRecording {
-                            Picker("版本", selection: takeBinding) {
-                                ForEach(0..<engine.recordedTakesCount, id: \.self) { idx in
-                                    Text("Take \(idx + 1)").tag(idx)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .labelsHidden()
-                            .controlSize(.mini)
-                            .help("切换对比不同遍录音（播放中也可实时切换）")
-                        }
-                    }
-                }
-            ) {
-                vocalLane
-            }
+            // Track 2: Recorded Vocal Track (clean single recording)
+            vocalTrackRow
 
             if let exportedURL = engine.lastExportedURL {
                 Divider()
@@ -426,6 +385,87 @@ struct TwoTrackStudioView: View {
         }
     }
 
+    private var vocalTrackRow: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(
+                        engine.isRecording
+                            ? Color.red.opacity(0.9)
+                            : (engine.hasRecordedVocal && !engine.isVocalMuted ? Color.green.opacity(0.85) : Color.secondary.opacity(0.3))
+                    )
+                    .frame(width: 3)
+
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 6) {
+                        Image(systemName: engine.isRecording ? "record.circle.fill" : "mic.fill")
+                            .font(.callout)
+                            .foregroundStyle(engine.isRecording ? .red : (engine.hasRecordedVocal && !engine.isVocalMuted ? .green : .secondary))
+
+                        Text("人声录音")
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+
+                        Spacer(minLength: 2)
+
+                        if engine.hasRecordedVocal && !engine.isRecording {
+                            Button(role: .destructive) {
+                                engine.clearRecordedVocal()
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("删除当前录音")
+
+                            Toggle(isOn: $engine.isVocalMuted) {
+                                Image(systemName: engine.isVocalMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                    .font(.caption2)
+                            }
+                            .toggleStyle(.button)
+                            .controlSize(.mini)
+                            .tint(.blue)
+                            .help(engine.isVocalMuted ? "取消静音" : "静音人声录音")
+                        }
+                    }
+
+                    if engine.hasRecordedVocal && !engine.isRecording {
+                        HStack(spacing: 6) {
+                            Slider(value: $engine.recordedVocalVolume, in: 0.0...2.0)
+                                .controlSize(.small)
+                                .disabled(engine.isVocalMuted)
+
+                            Text(engine.isVocalMuted ? "静音" : "\(Int((engine.recordedVocalVolume * 100).rounded()))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 36, alignment: .trailing)
+                                .onTapGesture(count: 2) {
+                                    engine.recordedVocalVolume = 1.0
+                                }
+                                .help("双击恢复 100% 回放音量")
+                        }
+                    }
+
+                    Text(vocalTrackSubtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+            .frame(width: headerWidth, height: laneHeight, alignment: .leading)
+            .background(headerColumnBackground)
+
+            Divider()
+
+            vocalLane
+                .frame(maxWidth: .infinity)
+                .frame(height: laneHeight)
+                .background(laneBackground)
+        }
+    }
+
     // MARK: - Waveform Lanes
 
     private var backingLane: some View {
@@ -436,10 +476,9 @@ struct TwoTrackStudioView: View {
             ZStack(alignment: .leading) {
                 laneGrid(width: width)
 
-                if let trackName = engine.backingTrackName, !engine.backingPeaks.isEmpty {
+                if engine.backingTrackName != nil, !engine.backingPeaks.isEmpty {
                     let regionWidth = max(width * CGFloat(engine.backingDuration / total), 8)
                     WaveformRegionView(
-                        title: trackName,
                         peaks: engine.backingPeaks,
                         color: engine.isBackingMuted ? .secondary : .blue,
                         colorScheme: colorScheme
@@ -497,13 +536,9 @@ struct TwoTrackStudioView: View {
                 } else if engine.hasRecordedVocal, !engine.recordedVocalPeaks.isEmpty {
                     let startX = width * CGFloat(engine.recordedVocalStartTime / total)
                     let regionW = max(width * CGFloat(engine.recordedVocalDuration / total), 10)
-                    let takeTitle = engine.recordedTakesCount > 1
-                        ? "Take \(engine.selectedTakeIndex + 1)"
-                        : "人声"
                     WaveformRegionView(
-                        title: takeTitle,
                         peaks: engine.recordedVocalPeaks,
-                        color: engine.isVocalMuted ? .secondary : .green,
+                        color: (engine.isVocalMuted || engine.isMonitoring) ? .secondary : .green,
                         colorScheme: colorScheme
                     )
                     .frame(width: regionW, height: laneHeight - 16)
@@ -511,7 +546,7 @@ struct TwoTrackStudioView: View {
                 } else {
                     emptyLanePlaceholder(
                         icon: "mic",
-                        text: "按 R 或点击下方「开始录歌」，录完可切换多遍对比",
+                        text: "按 R 或点击下方「开始录歌」，录完可在此回放混音与剪辑",
                         buttonTitle: nil,
                         action: nil
                     )
@@ -703,12 +738,14 @@ struct TwoTrackStudioView: View {
 
     private var vocalTrackSubtitle: String {
         if engine.isRecording {
-            return "录制中 \(formatTime(engine.recordingDuration))"
+            return "正在录制 \(formatTime(engine.recordingDuration))"
         }
         if engine.hasRecordedVocal {
-            return "已录 \(formatTime(engine.recordedVocalDuration))"
+            return engine.isMonitoring
+                ? "已录 \(formatTime(engine.recordedVocalDuration))（监听时静音）"
+                : "已录 \(formatTime(engine.recordedVocalDuration)) · 回放音量"
         }
-        return "待录制"
+        return "尚未录音 · 按 R 开始录歌"
     }
 
     private func formatTime(_ seconds: TimeInterval) -> String {
@@ -720,32 +757,30 @@ struct TwoTrackStudioView: View {
 }
 
 private struct WaveformRegionView: View {
-    let title: String
     let peaks: [Float]
     let color: Color
     let colorScheme: ColorScheme
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(color.opacity(colorScheme == .dark ? 0.20 : 0.11))
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(color.opacity(colorScheme == .dark ? 0.18 : 0.10))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(color.opacity(colorScheme == .dark ? 0.52 : 0.36), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(color.opacity(colorScheme == .dark ? 0.45 : 0.30), lineWidth: 1)
                 )
 
             Canvas { context, size in
                 guard !peaks.isEmpty else { return }
                 let count = peaks.count
                 let barWidth = max(size.width / CGFloat(count), 1.0)
-                let midY = size.height * 0.55
-                let maxHalfH = size.height * 0.34
+                let midY = size.height * 0.5
+                let maxHalfH = size.height * 0.40
 
-                // Delicate center zero-crossing hairline
                 var centerLine = Path()
                 centerLine.move(to: CGPoint(x: 0, y: midY))
                 centerLine.addLine(to: CGPoint(x: size.width, y: midY))
-                context.stroke(centerLine, with: .color(color.opacity(0.18)), lineWidth: 0.5)
+                context.stroke(centerLine, with: .color(color.opacity(0.16)), lineWidth: 0.5)
 
                 var path = Path()
                 for i in 0..<count {
@@ -756,23 +791,11 @@ private struct WaveformRegionView: View {
                 }
                 context.stroke(
                     path,
-                    with: .color(color.opacity(colorScheme == .dark ? 0.90 : 0.78)),
-                    style: StrokeStyle(lineWidth: max(barWidth * 0.52, 1.4), lineCap: .round)
+                    with: .color(color.opacity(colorScheme == .dark ? 0.88 : 0.78)),
+                    style: StrokeStyle(lineWidth: max(barWidth * 0.50, 1.4), lineCap: .round)
                 )
             }
-            .padding(.horizontal, 6)
-
-            Text(title)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(
-                    Capsule()
-                        .fill(colorScheme == .dark ? Color.black.opacity(0.45) : Color.white.opacity(0.82))
-                )
-                .padding(5)
+            .padding(.horizontal, 5)
         }
     }
 }

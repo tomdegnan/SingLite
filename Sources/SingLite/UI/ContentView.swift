@@ -249,15 +249,20 @@ struct ContentView: View {
 
     private var statusPromptText: String {
         if engine.isRecording {
-            return "正在贴唱录制 · 按 R 停止"
+            return "正在贴唱录制 · 按 R 停止并进入回放"
         }
         if engine.isMonitoring {
-            return "低延迟监听中 · 按 R 录歌 · 按 M 关闭监听"
+            return engine.backingTrackName != nil
+                ? "跟唱模式 · 按空格播放伴奏（只唱不录） · 按 R 录歌"
+                : "实时监听中 · 按 R 清唱录歌 · 按 M 关闭监听"
         }
         if engine.isPlayingTimeline {
-            return "双轨回放中 · 可实时调节左侧轨音量 · 空格暂停"
+            return "回放试听中 · 可实时调左侧伴奏与人声比例 · 空格暂停"
         }
-        return "按 M 开启监听 · 按 R 开始录歌 · 空格播停"
+        if engine.hasRecordedVocal {
+            return "录音已完成 · 按空格回放试听 · 按 M 切回实时跟唱"
+        }
+        return "按 M 开启监听跟唱 · 按 R 开始录歌 · 空格播停"
     }
 
     // MARK: - Native Audio Route Popover (Moved Off Main Canvas)
