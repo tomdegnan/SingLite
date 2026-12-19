@@ -69,7 +69,7 @@
 Requires Xcode 26+ / Swift 6.2+ on macOS:
 
 ```bash
-git clone https://github.com/<your-username>/SingLite.git
+git clone https://github.com/tomdegnan/SingLite.git
 cd SingLite
 
 # Run unit tests
