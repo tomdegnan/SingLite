@@ -517,20 +517,13 @@ struct TwoTrackStudioView: View {
 
                 if engine.isRecording {
                     let startX = width * CGFloat(engine.recordingStartTime / total)
-                    let recW = max(width * CGFloat(engine.recordingDuration / total), 12)
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    let recW = max(width * CGFloat(engine.recordingDuration / total), 4)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(.red.opacity(colorScheme == .dark ? 0.24 : 0.14))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .strokeBorder(.red.opacity(0.8), lineWidth: 1.5)
                         )
-                        .overlay(alignment: .topLeading) {
-                            Label("录制中", systemImage: "record.circle.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.red)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                        }
                         .frame(width: recW, height: laneHeight - 16)
                         .offset(x: startX)
                 } else if engine.hasRecordedVocal, !engine.recordedVocalPeaks.isEmpty {
