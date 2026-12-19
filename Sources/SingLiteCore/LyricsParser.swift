@@ -101,26 +101,58 @@ public enum LRCParser {
         return LyricsDocument(title: title, artist: artist, lines: parsePlain(raw), isSynced: false)
     }
 
-    /// Cleans common karaoke/accompaniment suffixes from a backing track filename for better LRCLIB search hits.
+    /// Extracts a cleaned `(artist, title)` pair when a filename uses `"Artist - Title"` format.
+    public static func splitArtistAndTitle(from raw: String) -> (artist: String?, title: String) {
+        let stripped = stripBracketedMetadata(raw)
+        let separators = [" - ", " — ", " – "]
+        for sep in separators {
+            if let range = stripped.range(of: sep) {
+                let left = cleanNoiseTokens(String(stripped[..<range.lowerBound]))
+                let right = cleanNoiseTokens(String(stripped[range.upperBound...]))
+                if !left.isEmpty && !right.isEmpty {
+                    return (artist: left, title: right)
+                }
+            }
+        }
+        return (artist: nil, title: cleanNoiseTokens(stripped))
+    }
+
+    /// Smartly cleans karaoke/stem-separator noise (e.g. `(Mel-RoFormer by Gabox flowers v10)`,
+    /// `(Instrumental)`, `[Official MV]`, `纯伴奏`) from a backing track filename for LRCLIB search.
     public static func cleanTrackQuery(from filename: String) -> String {
-        var s = filename
-        let stripPatterns = [
-            "（伴奏）", "(伴奏)", "[伴奏]", "【伴奏】", "纯伴奏", "伴奏", "消音",
-            "（KTV）", "(KTV)", "[KTV]", "KTV版", "KTV",
-            "(Karaoke)", "[Karaoke]", "Karaoke",
-            "(Instrumental)", "[Instrumental]", "Instrumental",
-            "(Off Vocal)", "[Off Vocal]", "Off Vocal"
+        let stripped = stripBracketedMetadata(filename)
+        let cleaned = cleanNoiseTokens(stripped)
+        return cleaned.isEmpty ? filename : cleaned
+    }
+
+    private static func stripBracketedMetadata(_ input: String) -> String {
+        var s = input
+        // Remove all (...), [...], 【...】, （...） metadata segments (stem models, remixes, MV tags, etc.)
+        let bracketPatterns = [
+            /\([^)]*\)/,
+            /\[[^\]]*\]/,
+            /【[^】]*】/,
+            /（[^）]*）/
         ]
-        for token in stripPatterns {
+        for pattern in bracketPatterns {
+            s = s.replacing(pattern, with: " ")
+        }
+        return s
+    }
+
+    private static func cleanNoiseTokens(_ input: String) -> String {
+        var s = input
+        let stripTokens = [
+            "纯伴奏", "伴奏", "消音", "原版伴奏", "高音质", "无损",
+            "ktv版", "ktv", "karaoke", "instrumental", "off vocal",
+            "no vocals", "backing track", "official audio", "official video",
+            "official mv", "lyric video", "lyrics"
+        ]
+        for token in stripTokens {
             s = s.replacingOccurrences(of: token, with: " ", options: .caseInsensitive)
         }
         s = s.replacingOccurrences(of: "_", with: " ")
         s = s.replacingOccurrences(of: "-", with: " ")
-        s = s.replacingOccurrences(of: "(", with: " ")
-        s = s.replacingOccurrences(of: ")", with: " ")
-        s = s.replacingOccurrences(of: "[", with: " ")
-        s = s.replacingOccurrences(of: "]", with: " ")
-        let collapsed = s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return collapsed.isEmpty ? filename : collapsed
+        return s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }

@@ -44,10 +44,18 @@ struct LyricsPanelView: View {
                     Label(error, systemImage: "exclamationmark.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     Spacer()
-                    Button("粘贴歌词…") {
-                        openPasteSheet()
+                    if let webURL = lyrics.webSearchURL() {
+                        Button("去网上搜") {
+                            NSWorkspace.shared.open(webURL)
+                        }
+                        .controlSize(.mini)
                     }
+                    Button("从剪贴板载入") {
+                        _ = lyrics.pasteFromClipboard(defaultTitle: engine.backingTrackName ?? lyrics.searchQuery)
+                    }
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.mini)
                 }
                 .padding(.horizontal, 14)
@@ -132,15 +140,30 @@ struct LyricsPanelView: View {
 
             Menu {
                 Button {
+                    _ = lyrics.pasteFromClipboard(defaultTitle: engine.backingTrackName ?? lyrics.searchQuery)
+                } label: {
+                    Label("从剪贴板一键载入", systemImage: "doc.on.clipboard.fill")
+                }
+
+                Button {
                     openPasteSheet()
                 } label: {
-                    Label("粘贴歌词或 LRC…", systemImage: "doc.on.clipboard")
+                    Label("手动编辑 / 粘贴歌词…", systemImage: "square.and.pencil")
                 }
 
                 Button {
                     importLRCFile()
                 } label: {
                     Label("导入本地 .lrc 文件…", systemImage: "doc.text")
+                }
+
+                if let webURL = lyrics.webSearchURL(for: lyrics.searchQuery.isEmpty ? engine.backingTrackName : nil) {
+                    Divider()
+                    Button {
+                        NSWorkspace.shared.open(webURL)
+                    } label: {
+                        Label("在浏览器中搜索歌词", systemImage: "safari")
+                    }
                 }
 
                 if lyrics.activeDocument != nil {

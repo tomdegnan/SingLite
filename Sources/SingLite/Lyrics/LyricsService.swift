@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import os
@@ -50,20 +51,28 @@ final class LyricsController {
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
 
-    func search(query rawQuery: String? = nil) {
-        let q = (rawQuery ?? searchQuery).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
-        searchQuery = q
-
+    func searchForBackingTrack(named filename: String) {
+        let parsed = LRCParser.splitArtistAndTitle(from: filename)
+        let cleaned = LRCParser.cleanTrackQuery(from: filename)
+        searchQuery = cleaned
         searchTask?.cancel()
         searchTask = Task {
-            await performSearch(query: q)
+            await performSearch(query: cleaned, parsedArtist: parsed.artist, parsedTitle: parsed.title)
         }
     }
 
-    func searchForBackingTrack(named filename: String) {
-        let cleaned = LRCParser.cleanTrackQuery(from: filename)
-        search(query: cleaned)
+    func search(query rawQuery: String? = nil) {
+        let raw = (rawQuery ?? searchQuery).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        let parsed = LRCParser.splitArtistAndTitle(from: raw)
+        let cleaned = LRCParser.cleanTrackQuery(from: raw)
+        let effectiveQuery = cleaned.isEmpty ? raw : cleaned
+        searchQuery = effectiveQuery
+
+        searchTask?.cancel()
+        searchTask = Task {
+            await performSearch(query: effectiveQuery, parsedArtist: parsed.artist, parsedTitle: parsed.title)
+        }
     }
 
     func selectResult(_ track: LRCLibTrack) {
@@ -142,55 +151,133 @@ final class LyricsController {
         errorMessage = nil
     }
 
-    // MARK: - LRCLIB Network Request
+    func pasteFromClipboard(defaultTitle: String) -> Bool {
+        guard let raw = NSPasteboard.general.string(forType: .string),
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            errorMessage = "剪贴板里还没有文字，请先复制歌词"
+            return false
+        }
+        applyManualLyrics(title: defaultTitle, rawText: raw)
+        return true
+    }
 
-    private func performSearch(query: String) async {
+    func webSearchURL(for fallbackQuery: String? = nil) -> URL? {
+        let raw = (fallbackQuery ?? searchQuery).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        let hasCJK = raw.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+        let q = hasCJK ? "\(raw) 歌词" : "\(raw) lyrics"
+        var components = URLComponents(string: "https://www.google.com/search")
+        components?.queryItems = [URLQueryItem(name: "q", value: q)]
+        return components?.url
+    }
+
+    // MARK: - Multi-Tier Search (LRCLIB Full -> LRCLIB Title Retry -> lyrics.ovh Fallback)
+
+    private func performSearch(query: String, parsedArtist: String?, parsedTitle: String) async {
         isSearching = true
         errorMessage = nil
         defer { isSearching = false }
 
-        var components = URLComponents(string: "https://lrclib.net/api/search")
-        components?.queryItems = [URLQueryItem(name: "q", value: query)]
-        guard let url = components?.url else {
-            errorMessage = "搜索关键词无效"
-            return
-        }
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 12
-        request.setValue("SingLite/3.1 (https://singlite.local)", forHTTPHeaderField: "User-Agent")
-
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            // Tier 1a: LRCLIB full cleaned query
+            var usable = try await queryLRCLIB(q: query)
             guard !Task.isCancelled else { return }
 
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                errorMessage = "LRCLIB 服务返回错误 (HTTP \(http.statusCode))"
+            // Tier 1b: If 0 results and we have a distinct title, retry LRCLIB with title only!
+            if usable.isEmpty, !parsedTitle.isEmpty, parsedTitle.caseInsensitiveCompare(query) != .orderedSame {
+                Self.logger.info("LRCLIB full query empty; retrying with title '\(parsedTitle, privacy: .public)'")
+                usable = try await queryLRCLIB(q: parsedTitle)
+                guard !Task.isCancelled else { return }
+            }
+
+            if !usable.isEmpty {
+                searchResults = usable
+                showingResults = true
+                if usable.count == 1 {
+                    selectResult(usable[0])
+                }
                 return
             }
 
-            let decoded = try JSONDecoder().decode([LRCLibTrack].self, from: data)
-            // Keep tracks with actual lyrics and prioritize synced LRC results first
-            let usable = decoded
-                .filter(\.hasAnyLyrics)
-                .sorted { lhs, rhs in
-                    if lhs.hasSynced != rhs.hasSynced { return lhs.hasSynced }
-                    return false
+            // Tier 2: Free plain-lyrics fallback via lyrics.ovh when artist & title are known
+            if let artist = parsedArtist, !artist.isEmpty, !parsedTitle.isEmpty {
+                if let ovhLyrics = await queryLyricsOVH(artist: artist, title: parsedTitle) {
+                    guard !Task.isCancelled else { return }
+                    let doc = LyricsDocument(
+                        title: parsedTitle,
+                        artist: artist,
+                        lines: LRCParser.parsePlain(ovhLyrics),
+                        isSynced: false
+                    )
+                    if !doc.lines.isEmpty {
+                        activeDocument = doc
+                        timeOffsetSeconds = 0.0
+                        showingResults = false
+                        searchResults = []
+                        Self.logger.info("Loaded plain lyrics fallback from lyrics.ovh")
+                        return
+                    }
                 }
-
-            searchResults = usable
-            showingResults = true
-
-            if usable.isEmpty {
-                errorMessage = "未搜到「\(query)」的歌词，可以换个关键词或手动粘贴歌词"
-            } else if usable.count == 1 {
-                selectResult(usable[0])
             }
-            Self.logger.info("LRCLIB search '\(query, privacy: .public)' returned \(usable.count) usable results")
+
+            // Tier 3: Offer 1-click web search & clipboard paste
+            searchResults = []
+            showingResults = false
+            errorMessage = "未搜到「\(query)」的在线歌词，可去网上复制后一键粘贴"
         } catch {
             guard !Task.isCancelled else { return }
             errorMessage = "搜索歌词失败：\(error.localizedDescription)"
             Self.logger.error("LRCLIB search failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func queryLRCLIB(q: String) async throws -> [LRCLibTrack] {
+        var components = URLComponents(string: "https://lrclib.net/api/search")
+        components?.queryItems = [URLQueryItem(name: "q", value: q)]
+        guard let url = components?.url else { return [] }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 10
+        request.setValue("SingLite/3.1 (https://singlite.local)", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(domain: "com.singlite.lyrics", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+        }
+
+        let decoded = try JSONDecoder().decode([LRCLibTrack].self, from: data)
+        return decoded
+            .filter(\.hasAnyLyrics)
+            .sorted { lhs, rhs in
+                if lhs.hasSynced != rhs.hasSynced { return lhs.hasSynced }
+                return false
+            }
+    }
+
+    private func queryLyricsOVH(artist: String, title: String) async -> String? {
+        struct OVHResponse: Decodable {
+            let lyrics: String?
+        }
+        guard let encodedArtist = artist.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let encodedTitle = title.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://api.lyrics.ovh/v1/\(encodedArtist)/\(encodedTitle)") else {
+            return nil
+        }
+
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 4.5
+        request.setValue("SingLite/3.1", forHTTPHeaderField: "User-Agent")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            let decoded = try JSONDecoder().decode(OVHResponse.self, from: data)
+            let trimmed = decoded.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        } catch {
+            return nil
         }
     }
 }

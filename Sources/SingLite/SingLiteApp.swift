@@ -2,13 +2,103 @@ import AppKit
 import SwiftUI
 
 final class SingLiteAppDelegate: NSObject, NSApplicationDelegate {
+    private var keyMonitor: Any?
+    weak var engine: VocalMonitorEngine?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        installResponderSafeShortcutMonitor()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    /// Handles bare single-key DAW shortcuts ONLY when no text field / text view has keyboard focus.
+    /// Guarantees typing in Lyrics Search, Save Preset, or Paste Lyrics can NEVER trigger shortcuts.
+    private func installResponderSafeShortcutMonitor() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let engine = self.engine else { return event }
+
+            // Let all Cmd/Opt/Ctrl combinations go through standard macOS menu shortcuts
+            let blockedMods: NSEvent.ModifierFlags = [.command, .option, .control]
+            if !event.modifierFlags.intersection(blockedMods).isEmpty {
+                return event
+            }
+
+            // Never intercept keys if any text input / field editor or modal sheet has focus
+            if engine.isTextInputFocused {
+                return event
+            }
+            if let keyWindow = NSApp.keyWindow {
+                if keyWindow.sheetParent != nil {
+                    return event
+                }
+                if let responder = keyWindow.firstResponder,
+                   responder is NSText || responder is NSTextView || responder is NSTextField {
+                    return event
+                }
+            }
+
+            // Special keys by keyCode: Space (49), Return (36), Left (123), Right (124)
+            switch event.keyCode {
+            case 49: // Space
+                guard engine.hasAnyTrackContent, !engine.isRecording else { return nil }
+                engine.toggleTimelinePlayback()
+                return nil
+            case 36: // Return
+                guard engine.hasAnyTrackContent, !engine.isRecording else { return nil }
+                engine.seekTimeline(to: engine.hasActiveTrim ? engine.trimStartTime : 0)
+                return nil
+            case 123: // Left Arrow
+                guard engine.hasAnyTrackContent, !engine.isRecording else { return nil }
+                engine.seekTimeline(to: engine.timelineCurrentTime - 5)
+                return nil
+            case 124: // Right Arrow
+                guard engine.hasAnyTrackContent, !engine.isRecording else { return nil }
+                engine.seekTimeline(to: engine.timelineCurrentTime + 5)
+                return nil
+            default:
+                break
+            }
+
+            guard let chars = event.charactersIgnoringModifiers?.lowercased(), chars.count == 1 else {
+                return event
+            }
+
+            switch chars {
+            case "m":
+                engine.toggleMonitoring()
+                return nil
+            case "r":
+                engine.toggleRecording()
+                return nil
+            case "c":
+                guard engine.hasAnyTrackContent, !engine.isRecording else { return nil }
+                engine.isEditMode.toggle()
+                return nil
+            case "i":
+                guard engine.hasAnyTrackContent, !engine.isRecording else { return nil }
+                engine.isEditMode = true
+                engine.setTrimStartAtPlayhead()
+                return nil
+            case "o":
+                guard engine.hasAnyTrackContent, !engine.isRecording else { return nil }
+                engine.isEditMode = true
+                engine.setTrimEndAtPlayhead()
+                return nil
+            default:
+                return event
+            }
+        }
     }
 }
 
@@ -20,45 +110,30 @@ struct SingLiteApp: App {
     var body: some Scene {
         Window("SingLite", id: "main") {
             ContentView(engine: engine)
+                .onAppear {
+                    appDelegate.engine = engine
+                }
         }
-        .defaultSize(width: 960, height: 560)
+        .defaultSize(width: 960, height: 580)
         .commands {
             CommandMenu("控制") {
-                Button(engine.isMonitoring ? "停止监听" : "开启监听") {
+                Button(engine.isMonitoring ? "停止监听 (M)" : "开启监听 (M)") {
                     engine.toggleMonitoring()
                 }
-                .keyboardShortcut("m", modifiers: [])
-                .disabled(engine.isTextInputFocused)
 
-                Button(engine.isRecording ? "停止录歌" : "开始录歌") {
+                Button(engine.isRecording ? "停止录歌 (R)" : "开始录歌 (R)") {
                     engine.toggleRecording()
                 }
-                .keyboardShortcut("r", modifiers: [])
-                .disabled(engine.isTextInputFocused)
 
-                Button(engine.isPlayingTimeline ? "暂停播放" : "播放双轨") {
+                Button(engine.isPlayingTimeline ? "暂停播放 (Space)" : "播放伴奏 / 回放 (Space)") {
                     engine.toggleTimelinePlayback()
                 }
-                .keyboardShortcut(.space, modifiers: [])
-                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
+                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
 
-                Button("回到开头") {
+                Button("回到开头 (Return)") {
                     engine.seekTimeline(to: engine.hasActiveTrim ? engine.trimStartTime : 0)
                 }
-                .keyboardShortcut(.return, modifiers: [])
-                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
-
-                Button("快退 5 秒") {
-                    engine.seekTimeline(to: engine.timelineCurrentTime - 5)
-                }
-                .keyboardShortcut(.leftArrow, modifiers: [])
-                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
-
-                Button("快进 5 秒") {
-                    engine.seekTimeline(to: engine.timelineCurrentTime + 5)
-                }
-                .keyboardShortcut(.rightArrow, modifiers: [])
-                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
+                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
 
                 Divider()
 
@@ -66,26 +141,6 @@ struct SingLiteApp: App {
                     NotificationCenter.default.post(name: .singLiteToggleLyrics, object: nil)
                 }
                 .keyboardShortcut("l", modifiers: [.command])
-
-                Button(engine.isEditMode ? "关闭剪辑模式" : "开启剪辑模式") {
-                    engine.isEditMode.toggle()
-                }
-                .keyboardShortcut("c", modifiers: [])
-                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
-
-                Button("将当前位置设为裁剪起点") {
-                    engine.isEditMode = true
-                    engine.setTrimStartAtPlayhead()
-                }
-                .keyboardShortcut("i", modifiers: [])
-                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
-
-                Button("将当前位置设为裁剪终点") {
-                    engine.isEditMode = true
-                    engine.setTrimEndAtPlayhead()
-                }
-                .keyboardShortcut("o", modifiers: [])
-                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
 
                 Button("撤销裁剪") {
                     engine.undoTrim()

@@ -209,8 +209,18 @@ struct LRCParserTests {
         #expect(doc.activeLineIndex(at: 17.8, offset: 0.5) == 2)
     }
 
-    @Test func `cleans karaoke suffixes from backing track filenames`() {
+    @Test func `cleans karaoke and AI stem suffixes from backing track filenames`() {
         #expect(LRCParser.cleanTrackQuery(from: "周杰伦 - 晴天 (KTV版)_纯伴奏") == "周杰伦 晴天")
         #expect(LRCParser.cleanTrackQuery(from: "Coldplay_-_Yellow_(Karaoke_Instrumental)") == "Coldplay Yellow")
+        #expect(
+            LRCParser.cleanTrackQuery(from: "SIENNA SPIRO - Die On This Hill (Instrumental) (Mel-RoFormer by Gabox flowers v10)")
+                == "SIENNA SPIRO Die On This Hill"
+        )
+
+        let split = LRCParser.splitArtistAndTitle(
+            from: "SIENNA SPIRO - Die On This Hill (Instrumental) (Mel-RoFormer by Gabox flowers v10)"
+        )
+        #expect(split.artist == "SIENNA SPIRO")
+        #expect(split.title == "Die On This Hill")
     }
 }
