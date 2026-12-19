@@ -504,6 +504,7 @@ final class VocalMonitorEngine {
         static let echoAmount = "singlite.echoAmount"
         static let backingVolume = "singlite.backingVolume"
         static let autoAlignLatency = "singlite.autoAlignLatency"
+        static let language = "singlite.language"
         static let bufferSize = "singlite.bufferSize"
         static let inputUID = "singlite.inputUID"
         static let outputUID = "singlite.outputUID"
@@ -634,6 +635,14 @@ final class VocalMonitorEngine {
     // Guards bare single-key DAW shortcuts whenever a text field has focus
     var isTextInputFocused = false
 
+    // App UI Language (defaults to following macOS system language)
+    var language: AppLanguage = .system {
+        didSet {
+            guard language != oldValue else { return }
+            UserDefaults.standard.set(language.rawValue, forKey: DefaultsKey.language)
+        }
+    }
+
     var timelineTotalDuration: TimeInterval {
         let recEnd = isRecording ? (recordingStartTime + recordingDuration) : (recordedVocalStartTime + recordedVocalDuration)
         return max(backingDuration, recEnd, 1.0)
@@ -707,6 +716,7 @@ final class VocalMonitorEngine {
 
         self.backingVolume = defaults.object(forKey: DefaultsKey.backingVolume) as? Double ?? 0.85
         self.autoAlignLatency = defaults.object(forKey: DefaultsKey.autoAlignLatency) as? Bool ?? true
+        self.language = defaults.string(forKey: DefaultsKey.language).flatMap(AppLanguage.init(rawValue:)) ?? .system
 
         let savedBufferRaw = defaults.integer(forKey: DefaultsKey.bufferSize)
         self.bufferSize = BufferSizeOption(rawValue: savedBufferRaw) ?? .frames32
@@ -1251,6 +1261,11 @@ final class VocalMonitorEngine {
     }
 
     // MARK: - Device & Monitoring Lifecycle
+
+    func requestMicrophonePermissionFromWelcome() async {
+        let granted = await ensureMicrophonePermission()
+        permissionState = granted ? .granted : .denied
+    }
 
     func refreshPermissionStatus() {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {

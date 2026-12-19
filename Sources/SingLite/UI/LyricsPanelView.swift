@@ -14,6 +14,8 @@ struct LyricsPanelView: View {
     @State private var pasteTitle = ""
     @State private var pasteText = ""
 
+    private var L: AppLanguage { engine.language }
+
     private var cardBackground: Color {
         colorScheme == .dark
             ? Color(nsColor: .controlBackgroundColor).opacity(0.72)
@@ -48,12 +50,12 @@ struct LyricsPanelView: View {
                         .lineLimit(1)
                     Spacer()
                     if let webURL = lyrics.webSearchURL() {
-                        Button("去网上搜") {
+                        Button(L.t("去网上搜", "Web Search")) {
                             NSWorkspace.shared.open(webURL)
                         }
                         .controlSize(.mini)
                     }
-                    Button("从剪贴板载入") {
+                    Button(L.t("从剪贴板载入", "Paste Clipboard")) {
                         _ = lyrics.pasteFromClipboard(defaultTitle: engine.backingTrackName ?? lyrics.searchQuery)
                     }
                     .buttonStyle(.borderedProminent)
@@ -99,7 +101,7 @@ struct LyricsPanelView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            TextField("搜索歌名或歌手（LRCLIB 同步歌词）…", text: $lyrics.searchQuery)
+            TextField(L.t("搜索歌名或歌手（LRCLIB 同步歌词）…", "Search song or artist (LRCLIB synced lyrics)…"), text: $lyrics.searchQuery)
                 .textFieldStyle(.plain)
                 .font(.callout)
                 .focused($isSearchFocused)
@@ -122,7 +124,7 @@ struct LyricsPanelView: View {
                 ProgressView()
                     .controlSize(.small)
             } else {
-                Button("搜索") {
+                Button(L.t("搜索", "Search")) {
                     isSearchFocused = false
                     lyrics.search()
                 }
@@ -131,31 +133,31 @@ struct LyricsPanelView: View {
             }
 
             if let trackName = engine.backingTrackName {
-                Button("按伴奏搜") {
+                Button(L.t("按伴奏搜", "Match Track")) {
                     isSearchFocused = false
                     lyrics.searchForBackingTrack(named: trackName)
                 }
                 .controlSize(.small)
-                .help("根据当前伴奏文件名自动搜索歌词")
+                .help(L.t("根据当前伴奏文件名自动搜索歌词", "Search lyrics from backing track filename"))
             }
 
             Menu {
                 Button {
                     _ = lyrics.pasteFromClipboard(defaultTitle: engine.backingTrackName ?? lyrics.searchQuery)
                 } label: {
-                    Label("从剪贴板一键载入", systemImage: "doc.on.clipboard.fill")
+                    Label(L.t("从剪贴板一键载入", "Load from Clipboard"), systemImage: "doc.on.clipboard.fill")
                 }
 
                 Button {
                     openPasteSheet()
                 } label: {
-                    Label("手动编辑 / 粘贴歌词…", systemImage: "square.and.pencil")
+                    Label(L.t("手动编辑 / 粘贴歌词…", "Paste / Edit Lyrics…"), systemImage: "square.and.pencil")
                 }
 
                 Button {
                     importLRCFile()
                 } label: {
-                    Label("导入本地 .lrc 文件…", systemImage: "doc.text")
+                    Label(L.t("导入本地 .lrc 文件…", "Import .lrc File…"), systemImage: "doc.text")
                 }
 
                 if let webURL = lyrics.webSearchURL(for: lyrics.searchQuery.isEmpty ? engine.backingTrackName : nil) {
@@ -163,7 +165,7 @@ struct LyricsPanelView: View {
                     Button {
                         NSWorkspace.shared.open(webURL)
                     } label: {
-                        Label("在浏览器中搜索歌词", systemImage: "safari")
+                        Label(L.t("在浏览器中搜索歌词", "Search Lyrics in Browser"), systemImage: "safari")
                     }
                 }
 
@@ -172,7 +174,7 @@ struct LyricsPanelView: View {
                     Button(role: .destructive) {
                         lyrics.clearLyrics()
                     } label: {
-                        Label("清空歌词", systemImage: "trash")
+                        Label(L.t("清空歌词", "Clear Lyrics"), systemImage: "trash")
                     }
                 }
             } label: {
@@ -204,12 +206,12 @@ struct LyricsPanelView: View {
     private var resultsListView: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("找到 \(lyrics.searchResults.count) 个版本，点击加载")
+                Text(L.t("找到 \(lyrics.searchResults.count) 个版本，点击加载", "\(lyrics.searchResults.count) results — click to load"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if lyrics.activeDocument != nil {
-                    Button("返回当前歌词") {
+                    Button(L.t("返回当前歌词", "Back to Lyrics")) {
                         lyrics.showingResults = false
                     }
                     .controlSize(.mini)
@@ -248,7 +250,7 @@ struct LyricsPanelView: View {
                                         .foregroundStyle(.tertiary)
                                 }
 
-                                Text(track.hasSynced ? "同步 LRC" : "纯文本")
+                                Text(track.hasSynced ? L.t("同步 LRC", "Synced") : L.t("纯文本", "Plain"))
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(track.hasSynced ? .green : .secondary)
                                     .padding(.horizontal, 6)
@@ -292,12 +294,12 @@ struct LyricsPanelView: View {
 
                 if doc.isSynced {
                     Toggle(isOn: $lyrics.autoScrollEnabled) {
-                        Label("自动滚动", systemImage: lyrics.autoScrollEnabled ? "arrow.up.and.down.text.horizontal" : "hand.draw")
+                        Label(L.t("自动滚动", "Auto-Scroll"), systemImage: lyrics.autoScrollEnabled ? "arrow.up.and.down.text.horizontal" : "hand.draw")
                             .font(.caption2)
                     }
                     .toggleStyle(.button)
                     .controlSize(.mini)
-                    .help(lyrics.autoScrollEnabled ? "已开启同步自动滚动；点击关闭以自由手动翻看歌词" : "已关闭自动滚动，可自由上下滚动歌词")
+                    .help(lyrics.autoScrollEnabled ? L.t("已开启同步自动滚动；点击关闭以自由手动翻看歌词", "Auto-scroll enabled; click to scroll freely") : L.t("已关闭自动滚动，可自由上下滚动歌词", "Manual scroll mode"))
 
                     if lyrics.autoScrollEnabled {
                         HStack(spacing: 4) {
@@ -327,7 +329,7 @@ struct LyricsPanelView: View {
                 }
 
                 if lyrics.searchResults.count > 1 {
-                    Button("切换版本") {
+                    Button(L.t("切换版本", "Versions")) {
                         lyrics.showingResults = true
                     }
                     .controlSize(.mini)
@@ -378,11 +380,12 @@ struct LyricsPanelView: View {
             Image(systemName: "text.quote")
                 .font(.title2)
                 .foregroundStyle(.quaternary)
-            Text("搜索歌名获取 LRCLIB 同步歌词，唱到哪句自动高亮滚动")
+            Text(L.t("搜索歌名获取 LRCLIB 同步歌词，唱到哪句自动高亮滚动", "Search any song for LRCLIB synced lyrics that follow your backing track"))
                 .font(.callout)
                 .foregroundStyle(.tertiary)
             if let trackName = engine.backingTrackName {
-                Button("搜索「\(LRCParser.cleanTrackQuery(from: trackName))」的歌词") {
+                let cleaned = LRCParser.cleanTrackQuery(from: trackName)
+                Button(L.t("搜索「\(cleaned)」的歌词", "Search lyrics for \"\(cleaned)\"")) {
                     lyrics.searchForBackingTrack(named: trackName)
                 }
                 .controlSize(.small)
@@ -396,12 +399,12 @@ struct LyricsPanelView: View {
     private var pasteLyricsSheet: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("粘贴歌词或 LRC 文本")
+                Text(L.t("粘贴歌词或 LRC 文本", "Paste Lyrics or LRC"))
                     .font(.headline)
                 Spacer()
             }
 
-            TextField("歌名（可选）", text: $pasteTitle)
+            TextField(L.t("歌名（可选）", "Song Title (optional)"), text: $pasteTitle)
                 .textFieldStyle(.roundedBorder)
 
             TextEditor(text: $pasteText)
@@ -413,15 +416,15 @@ struct LyricsPanelView: View {
                 )
 
             HStack {
-                Text("支持带 [00:12.34] 时间戳的 LRC，也支持纯文本歌词")
+                Text(L.t("支持带 [00:12.34] 时间戳的 LRC，也支持纯文本歌词", "Supports timestamped [mm:ss.xx] LRC or plain lyrics"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("取消") {
+                Button(L.t("取消", "Cancel")) {
                     showPasteSheet = false
                 }
                 .keyboardShortcut(.cancelAction)
-                Button("载入歌词") {
+                Button(L.t("载入歌词", "Load Lyrics")) {
                     lyrics.applyManualLyrics(title: pasteTitle, rawText: pasteText)
                     showPasteSheet = false
                 }

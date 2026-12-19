@@ -12,6 +12,8 @@ struct TwoTrackStudioView: View {
     private let headerWidth: CGFloat = 228
     private let laneHeight: CGFloat = 112
 
+    private var L: AppLanguage { engine.language }
+
     private var pitchBinding: Binding<Int> {
         Binding(
             get: { engine.backingPitchSemitones },
@@ -73,13 +75,13 @@ struct TwoTrackStudioView: View {
                     Spacer()
 
                     Toggle(isOn: $engine.isEditMode) {
-                        Label("剪辑", systemImage: "scissors")
+                        Label(L.t("剪辑", "Trim"), systemImage: "scissors")
                             .font(.caption)
                     }
                     .toggleStyle(.button)
                     .controlSize(.mini)
                     .disabled(!engine.hasAnyTrackContent || engine.isRecording)
-                    .help("开启/关闭区间裁剪 (C)")
+                    .help(L.t("开启/关闭区间裁剪 (C)", "Toggle trim mode (C)"))
                 }
                 .padding(.horizontal, 14)
                 .frame(width: headerWidth, height: 36)
@@ -113,7 +115,7 @@ struct TwoTrackStudioView: View {
 
             // Track 1: Backing Track
             trackRow(
-                title: engine.backingTrackName ?? "伴奏轨",
+                title: engine.backingTrackName ?? L.t("伴奏轨", "Backing Track"),
                 icon: "music.note",
                 accent: .blue,
                 isMuted: $engine.isBackingMuted,
@@ -131,7 +133,7 @@ struct TwoTrackStudioView: View {
                                 .onTapGesture(count: 2) {
                                     engine.setBackingPitchSemitones(0)
                                 }
-                                .help("双击恢复原调")
+                                .help(L.t("双击恢复原调", "Double-click to reset key"))
 
                             if engine.isPitchShifting {
                                 ProgressView()
@@ -140,11 +142,11 @@ struct TwoTrackStudioView: View {
 
                             Spacer()
 
-                            Stepper("升降调", value: pitchBinding, in: -6...6)
+                            Stepper(L.t("升降调", "Pitch"), value: pitchBinding, in: -6...6)
                                 .labelsHidden()
                                 .controlSize(.mini)
                                 .disabled(engine.isRecording)
-                                .help("伴奏升降调（±6 半音）")
+                                .help(L.t("伴奏升降调（±6 半音）", "Shift backing key (±6 semitones)"))
                         }
                     } else {
                         Text("MP3 · WAV · M4A · FLAC")
@@ -164,13 +166,13 @@ struct TwoTrackStudioView: View {
             if let exportedURL = engine.lastExportedURL {
                 Divider()
                 HStack(spacing: 10) {
-                    Label("已导出：\(exportedURL.lastPathComponent)", systemImage: "checkmark.circle.fill")
+                    Label(L.t("已导出：\(exportedURL.lastPathComponent)", "Exported: \(exportedURL.lastPathComponent)"), systemImage: "checkmark.circle.fill")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
-                    Button("在 Finder 中显示") {
+                    Button(L.t("在 Finder 中显示", "Show in Finder")) {
                         NSWorkspace.shared.activateFileViewerSelecting([exportedURL])
                     }
                     .controlSize(.small)
@@ -201,7 +203,7 @@ struct TwoTrackStudioView: View {
                             .fill(Color.accentColor.opacity(0.08))
                     )
                     .overlay {
-                        Label("松手导入伴奏轨", systemImage: "music.note.list")
+                        Label(L.t("松手导入伴奏轨", "Drop to Import Backing Track"), systemImage: "music.note.list")
                             .font(.headline)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 9)
@@ -222,20 +224,20 @@ struct TwoTrackStudioView: View {
             Button {
                 engine.setTrimStartAtPlayhead()
             } label: {
-                Label("设为起点", systemImage: "arrow.right.to.line")
+                Label(L.t("设为起点", "Set In"), systemImage: "arrow.right.to.line")
             }
             .controlSize(.small)
-            .help("将当前播放头位置设为裁剪起点 (I)")
+            .help(L.t("将当前播放头位置设为裁剪起点 (I)", "Set trim start at playhead (I)"))
 
             Button {
                 engine.setTrimEndAtPlayhead()
             } label: {
-                Label("设为终点", systemImage: "arrow.left.to.line")
+                Label(L.t("设为终点", "Set Out"), systemImage: "arrow.left.to.line")
             }
             .controlSize(.small)
-            .help("将当前播放头位置设为裁剪终点 (O)")
+            .help(L.t("将当前播放头位置设为裁剪终点 (O)", "Set trim end at playhead (O)"))
 
-            Text("保留区间 \(formatTime(engine.trimStartTime)) – \(formatTime(engine.effectiveTrimEndTime))")
+            Text(L.t("保留区间 ", "Range ") + "\(formatTime(engine.trimStartTime)) – \(formatTime(engine.effectiveTrimEndTime))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
@@ -246,27 +248,27 @@ struct TwoTrackStudioView: View {
                 Button {
                     engine.undoTrim()
                 } label: {
-                    Label("撤销裁剪", systemImage: "arrow.uturn.backward")
+                    Label(L.t("撤销裁剪", "Undo Trim"), systemImage: "arrow.uturn.backward")
                 }
                 .controlSize(.small)
                 .disabled(engine.isRecording)
-                .help("撤销上一次应用裁剪 (⌘Z)")
+                .help(L.t("撤销上一次应用裁剪 (⌘Z)", "Undo last trim (⌘Z)"))
             }
 
-            Button("重置") {
+            Button(L.t("重置", "Reset")) {
                 engine.resetTrimRange()
             }
             .controlSize(.small)
             .disabled(!engine.hasActiveTrim)
 
-            Button("应用裁剪") {
+            Button(L.t("应用裁剪", "Apply Trim")) {
                 engine.applyTrimToTracks()
             }
             .buttonStyle(.borderedProminent)
             .tint(.orange)
             .controlSize(.small)
             .disabled(!engine.hasActiveTrim || engine.isRecording)
-            .help("直接裁掉选区之外的头尾音频（也可不应用，导出时会自动只导出选区）")
+            .help(L.t("直接裁掉选区之外的头尾音频", "Crop both tracks to the selected range"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -275,8 +277,10 @@ struct TwoTrackStudioView: View {
 
     private var pitchLabel: String {
         let s = engine.backingPitchSemitones
-        if s == 0 { return "音调：原调" }
-        return s > 0 ? "音调：+\(s) 半音" : "音调：\(s) 半音"
+        if s == 0 { return L.t("音调：原调", "Key: Original") }
+        return s > 0
+            ? L.t("音调：+\(s) 半音", "Key: +\(s) st")
+            : L.t("音调：\(s) 半音", "Key: \(s) st")
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -402,7 +406,7 @@ struct TwoTrackStudioView: View {
                             .font(.callout)
                             .foregroundStyle(engine.isRecording ? .red : (engine.hasRecordedVocal && !engine.isVocalMuted ? .green : .secondary))
 
-                        Text("人声录音")
+                        Text(L.t("人声录音", "Vocal Recording"))
                             .font(.callout.weight(.semibold))
                             .lineLimit(1)
 
@@ -488,8 +492,8 @@ struct TwoTrackStudioView: View {
                 } else {
                     emptyLanePlaceholder(
                         icon: "music.note",
-                        text: "拖拽伴奏音频到此处，或",
-                        buttonTitle: "导入伴奏…",
+                        text: L.t("拖拽伴奏音频到此处，或", "Drop backing audio here, or"),
+                        buttonTitle: L.t("导入伴奏…", "Import…"),
                         action: onImportBacking
                     )
                 }
@@ -538,7 +542,7 @@ struct TwoTrackStudioView: View {
                 } else {
                     emptyLanePlaceholder(
                         icon: "mic",
-                        text: "按 R 或点击下方「开始录歌」，录完可在此回放混音与剪辑",
+                        text: L.t("按 R 或点击下方「开始录歌」，录完可在此回放混音与剪辑", "Press R or click Record to capture your vocal take"),
                         buttonTitle: nil,
                         action: nil
                     )
@@ -622,7 +626,7 @@ struct TwoTrackStudioView: View {
                         .offset(x: x + 5, y: -5)
                 }
             } else {
-                Text("时间轴")
+                Text(L.t("时间轴", "Timeline"))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 10)
@@ -730,14 +734,14 @@ struct TwoTrackStudioView: View {
 
     private var vocalTrackSubtitle: String {
         if engine.isRecording {
-            return "正在录制 \(formatTime(engine.recordingDuration))"
+            return L.t("正在录制 \(formatTime(engine.recordingDuration))", "Recording \(formatTime(engine.recordingDuration))")
         }
         if engine.hasRecordedVocal {
             return engine.isMonitoring
-                ? "已录 \(formatTime(engine.recordedVocalDuration))（监听时静音）"
-                : "已录 \(formatTime(engine.recordedVocalDuration)) · 回放音量"
+                ? L.t("已录 \(formatTime(engine.recordedVocalDuration))（监听时静音）", "Recorded \(formatTime(engine.recordedVocalDuration)) (muted while monitoring)")
+                : L.t("已录 \(formatTime(engine.recordedVocalDuration)) · 回放音量", "Recorded \(formatTime(engine.recordedVocalDuration)) · Mix level")
         }
-        return "尚未录音 · 按 R 开始录歌"
+        return L.t("尚未录音 · 按 R 开始录歌", "No take yet · Press R to record")
     }
 
     private func formatTime(_ seconds: TimeInterval) -> String {

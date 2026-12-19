@@ -56,7 +56,7 @@
 
 ### Download from GitHub Releases / 直接下载安装包
 
-1. Download `SingLite-v3.1.0-macOS-arm64.zip` from the [Releases](../../releases) page and unzip it.
+1. Download `SingLite-v3.2.0-macOS-arm64.zip` from the [Releases](../../releases) page and unzip it.
 2. Move `SingLite.app` into your `/Applications` folder.
 3. Because this app is ad-hoc signed (not Apple Developer notarized), macOS Gatekeeper may warn on first launch. Run once in Terminal to clear quarantine:
    ```bash

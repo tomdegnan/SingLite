@@ -116,33 +116,34 @@ struct SingLiteApp: App {
         }
         .defaultSize(width: 960, height: 580)
         .commands {
-            CommandMenu("控制") {
-                Button(engine.isMonitoring ? "停止监听 (M)" : "开启监听 (M)") {
+            let L = engine.language
+            CommandMenu(L.t("控制", "Studio")) {
+                Button(engine.isMonitoring ? L.t("停止监听 (M)", "Stop Monitor (M)") : L.t("开启监听 (M)", "Start Monitor (M)")) {
                     engine.toggleMonitoring()
                 }
 
-                Button(engine.isRecording ? "停止录歌 (R)" : "开始录歌 (R)") {
+                Button(engine.isRecording ? L.t("停止录歌 (R)", "Stop Recording (R)") : L.t("开始录歌 (R)", "Start Recording (R)")) {
                     engine.toggleRecording()
                 }
 
-                Button(engine.isPlayingTimeline ? "暂停播放 (Space)" : "播放伴奏 / 回放 (Space)") {
+                Button(engine.isPlayingTimeline ? L.t("暂停播放 (Space)", "Pause (Space)") : L.t("播放伴奏 / 回放 (Space)", "Play (Space)")) {
                     engine.toggleTimelinePlayback()
                 }
                 .disabled(!engine.hasAnyTrackContent || engine.isRecording)
 
-                Button("回到开头 (Return)") {
+                Button(L.t("回到开头 (Return)", "Rewind to Start (Return)")) {
                     engine.seekTimeline(to: engine.hasActiveTrim ? engine.trimStartTime : 0)
                 }
                 .disabled(!engine.hasAnyTrackContent || engine.isRecording)
 
                 Divider()
 
-                Button("显示 / 隐藏歌词") {
+                Button(L.t("显示 / 隐藏歌词", "Show / Hide Lyrics")) {
                     NotificationCenter.default.post(name: .singLiteToggleLyrics, object: nil)
                 }
                 .keyboardShortcut("l", modifiers: [.command])
 
-                Button("撤销裁剪") {
+                Button(L.t("撤销裁剪", "Undo Trim")) {
                     engine.undoTrim()
                 }
                 .keyboardShortcut("z", modifiers: [.command])
@@ -150,12 +151,12 @@ struct SingLiteApp: App {
 
                 Divider()
 
-                Button("导入伴奏轨…") {
+                Button(L.t("导入伴奏轨…", "Import Backing Track…")) {
                     NotificationCenter.default.post(name: .singLiteImportBacking, object: nil)
                 }
                 .keyboardShortcut("o", modifiers: [.command])
 
-                Button("导出成品…") {
+                Button(L.t("导出成品…", "Export…")) {
                     NotificationCenter.default.post(name: .singLiteExportMix, object: nil)
                 }
                 .keyboardShortcut("e", modifiers: [.command])
@@ -163,15 +164,21 @@ struct SingLiteApp: App {
 
                 Divider()
 
-                Button("刷新音频设备") {
+                Button(L.t("刷新音频设备", "Refresh Audio Devices")) {
                     engine.refreshDevices(initialLoad: false)
                 }
                 .keyboardShortcut("r", modifiers: [.command])
 
-                Button("恢复默认人声参数") {
+                Button(L.t("恢复默认人声参数", "Reset Vocal Defaults")) {
                     engine.resetToDefaults()
                 }
                 .keyboardShortcut("0", modifiers: [.command, .option])
+
+                Divider()
+
+                Button(L.t("欢迎页面…", "Welcome to SingLite…")) {
+                    NotificationCenter.default.post(name: .singLiteShowWelcome, object: nil)
+                }
             }
         }
     }
