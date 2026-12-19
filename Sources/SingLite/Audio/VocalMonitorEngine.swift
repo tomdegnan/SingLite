@@ -632,6 +632,9 @@ final class VocalMonitorEngine {
     var isExporting = false
     var lastExportedURL: URL?
 
+    // Guards bare single-key DAW shortcuts whenever a text field has focus
+    var isTextInputFocused = false
+
     var timelineTotalDuration: TimeInterval {
         let recEnd = isRecording ? (recordingStartTime + recordingDuration) : (recordedVocalStartTime + recordedVocalDuration)
         return max(backingDuration, recEnd, 1.0)

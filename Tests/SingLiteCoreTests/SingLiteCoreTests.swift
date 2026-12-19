@@ -185,3 +185,32 @@ struct VocalSettingsTests {
         #expect(echoPeak > 0.001)
     }
 }
+
+@Suite("LRCParser & Synced Lyrics")
+struct LRCParserTests {
+    @Test func `parses synced LRC timestamps and finds active line with offset`() throws {
+        let raw = """
+        [ti:晴天]
+        [00:10.50] 故事的小黄花
+        [00:14.00][01:20.00] 从出生那年就飘着
+        [00:18.250] 童年的荡秋千
+        """
+        let lines = LRCParser.parseSynced(raw)
+        #expect(lines.count == 4)
+        #expect(lines[0].text == "故事的小黄花")
+        #expect(abs((lines[0].time ?? 0) - 10.5) < 0.01)
+        #expect(lines[3].text == "从出生那年就飘着")
+        #expect(abs((lines[3].time ?? 0) - 80.0) < 0.01)
+
+        let doc = LyricsDocument(title: "晴天", artist: "周杰伦", lines: lines, isSynced: true)
+        #expect(doc.activeLineIndex(at: 5.0) == nil)
+        #expect(doc.activeLineIndex(at: 11.0) == 0)
+        #expect(doc.activeLineIndex(at: 15.0) == 1)
+        #expect(doc.activeLineIndex(at: 17.8, offset: 0.5) == 2)
+    }
+
+    @Test func `cleans karaoke suffixes from backing track filenames`() {
+        #expect(LRCParser.cleanTrackQuery(from: "周杰伦 - 晴天 (KTV版)_纯伴奏") == "周杰伦 晴天")
+        #expect(LRCParser.cleanTrackQuery(from: "Coldplay_-_Yellow_(Karaoke_Instrumental)") == "Coldplay Yellow")
+    }
+}

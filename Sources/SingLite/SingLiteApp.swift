@@ -28,57 +28,64 @@ struct SingLiteApp: App {
                     engine.toggleMonitoring()
                 }
                 .keyboardShortcut("m", modifiers: [])
+                .disabled(engine.isTextInputFocused)
 
                 Button(engine.isRecording ? "停止录歌" : "开始录歌") {
                     engine.toggleRecording()
                 }
                 .keyboardShortcut("r", modifiers: [])
+                .disabled(engine.isTextInputFocused)
 
                 Button(engine.isPlayingTimeline ? "暂停播放" : "播放双轨") {
                     engine.toggleTimelinePlayback()
                 }
                 .keyboardShortcut(.space, modifiers: [])
-                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
 
                 Button("回到开头") {
                     engine.seekTimeline(to: engine.hasActiveTrim ? engine.trimStartTime : 0)
                 }
                 .keyboardShortcut(.return, modifiers: [])
-                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
 
                 Button("快退 5 秒") {
                     engine.seekTimeline(to: engine.timelineCurrentTime - 5)
                 }
                 .keyboardShortcut(.leftArrow, modifiers: [])
-                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
 
                 Button("快进 5 秒") {
                     engine.seekTimeline(to: engine.timelineCurrentTime + 5)
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [])
-                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
 
                 Divider()
+
+                Button("显示 / 隐藏歌词") {
+                    NotificationCenter.default.post(name: .singLiteToggleLyrics, object: nil)
+                }
+                .keyboardShortcut("l", modifiers: [.command])
 
                 Button(engine.isEditMode ? "关闭剪辑模式" : "开启剪辑模式") {
                     engine.isEditMode.toggle()
                 }
                 .keyboardShortcut("c", modifiers: [])
-                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
 
                 Button("将当前位置设为裁剪起点") {
                     engine.isEditMode = true
                     engine.setTrimStartAtPlayhead()
                 }
                 .keyboardShortcut("i", modifiers: [])
-                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
 
                 Button("将当前位置设为裁剪终点") {
                     engine.isEditMode = true
                     engine.setTrimEndAtPlayhead()
                 }
                 .keyboardShortcut("o", modifiers: [])
-                .disabled(!engine.hasAnyTrackContent || engine.isRecording)
+                .disabled(engine.isTextInputFocused || !engine.hasAnyTrackContent || engine.isRecording)
 
                 Button("撤销裁剪") {
                     engine.undoTrim()
@@ -93,7 +100,7 @@ struct SingLiteApp: App {
                 }
                 .keyboardShortcut("o", modifiers: [.command])
 
-                Button("导出成品 M4A…") {
+                Button("导出成品…") {
                     NotificationCenter.default.post(name: .singLiteExportMix, object: nil)
                 }
                 .keyboardShortcut("e", modifiers: [.command])

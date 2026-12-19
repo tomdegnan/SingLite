@@ -5,8 +5,10 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Bindable var engine: VocalMonitorEngine
+    @State private var lyrics = LyricsController()
     @State private var isPinnedOnTop = false
     @State private var showInspector = true
+    @State private var showLyrics = false
     @State private var showAudioRoutePopover = false
     @State private var showSavePresetPopover = false
     @State private var newPresetName = ""
@@ -38,20 +40,29 @@ struct ContentView: View {
                 Divider()
             }
 
-            // Main Studio Canvas: Elevated 2-Track Workspace + Prominent Centered Monitor/Record Console
-            VStack(spacing: 24) {
+            // Main Studio Canvas: Elevated 2-Track Workspace + Optional Synced Lyrics + Centered Console
+            VStack(spacing: 18) {
                 TwoTrackStudioView(
                     engine: engine,
                     onImportBacking: presentBackingTrackPicker
                 )
 
-                Spacer(minLength: 8)
+                if showLyrics {
+                    LyricsPanelView(engine: engine, lyrics: lyrics)
+                        .frame(minHeight: 190, maxHeight: .infinity)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                } else {
+                    Spacer(minLength: 8)
+                }
 
                 centeredStudioDock
 
-                Spacer(minLength: 8)
+                if !showLyrics {
+                    Spacer(minLength: 8)
+                }
             }
             .padding(20)
+            .animation(.easeInOut(duration: 0.2), value: showLyrics)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .inspector(isPresented: $showInspector) {
@@ -78,6 +89,11 @@ struct ContentView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
+                Toggle(isOn: $showLyrics) {
+                    Label("歌词", systemImage: "text.quote")
+                }
+                .help("显示或隐藏 LRCLIB 同步歌词提词器 (⌘L)")
+
                 Button {
                     presentBackingTrackPicker()
                 } label: {
@@ -113,6 +129,12 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .singLiteExportMix)) { _ in
             guard engine.hasRecordedVocal, !engine.isRecording, !engine.isExporting else { return }
             showExportSheet = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .singLiteToggleLyrics)) { _ in
+            showLyrics.toggle()
+        }
+        .onChange(of: showSavePresetPopover) { _, open in
+            engine.isTextInputFocused = open
         }
         .sheet(isPresented: $showExportSheet) {
             exportOptionsSheet
@@ -652,6 +674,7 @@ struct ContentView: View {
 extension Notification.Name {
     static let singLiteImportBacking = Notification.Name("com.singlite.importBacking")
     static let singLiteExportMix = Notification.Name("com.singlite.exportMix")
+    static let singLiteToggleLyrics = Notification.Name("com.singlite.toggleLyrics")
 }
 
 private struct WindowPinBridge: NSViewRepresentable {
