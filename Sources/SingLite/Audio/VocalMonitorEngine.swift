@@ -606,6 +606,7 @@ final class VocalMonitorEngine {
     var isRecording = false
     var recordingStartTime: TimeInterval = 0
     var recordingDuration: TimeInterval = 0
+    var liveRecordingPeaks: [Float] = []
 
     // Lightweight Non-Destructive / Apply Trim Editing + Undo Stack
     var isEditMode = false
@@ -1155,6 +1156,7 @@ final class VocalMonitorEngine {
         activeStemRecorder = recorder
         recordingStartTime = Double(startFrame) / session.sampleRate
         recordingDuration = 0
+        liveRecordingPeaks = []
         lastExportedURL = nil
 
         session.setRecordingRingBuffer(recorder.ringBuffer)
@@ -1174,6 +1176,7 @@ final class VocalMonitorEngine {
         halSession?.isPlayingBacking.store(false, ordering: .releasing)
         isRecording = false
         isPlayingTimeline = false
+        liveRecordingPeaks = []
 
         if let recorder = activeStemRecorder {
             activeStemRecorder = nil
@@ -1547,6 +1550,8 @@ final class VocalMonitorEngine {
     private func startMeterLoop() {
         meterTask?.cancel()
         meterTask = Task { [weak self] in
+            var peakBucketMax: Float = 0
+            var bucketTicks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(33))
                 guard let self, self.isMonitoring, let session = self.halSession else {
@@ -1577,6 +1582,18 @@ final class VocalMonitorEngine {
                     if self.loadedBackingTrack == nil {
                         self.timelineCurrentTime = self.recordingDuration
                     }
+
+                    // Capture real-time vocal waveform peaks (~8 bars/sec) for live DAW-style drawing
+                    peakBucketMax = max(peakBucketMax, Float(rawLevel))
+                    bucketTicks += 1
+                    if bucketTicks >= 4 {
+                        self.liveRecordingPeaks.append(min(max(peakBucketMax, 0.03), 1.0))
+                        peakBucketMax = 0
+                        bucketTicks = 0
+                    }
+                } else {
+                    peakBucketMax = 0
+                    bucketTicks = 0
                 }
             }
         }

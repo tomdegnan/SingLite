@@ -27,7 +27,8 @@ struct LyricsPanelView: View {
     }
 
     private var activeIndex: Int? {
-        lyrics.activeDocument?.activeLineIndex(
+        guard lyrics.autoScrollEnabled else { return nil }
+        return lyrics.activeDocument?.activeLineIndex(
             at: engine.timelineCurrentTime,
             offset: lyrics.timeOffsetSeconds
         )
@@ -290,28 +291,38 @@ struct LyricsPanelView: View {
                 Spacer()
 
                 if doc.isSynced {
-                    HStack(spacing: 4) {
-                        Button("-0.5s") {
-                            lyrics.nudgeOffset(by: -0.5)
-                        }
-                        .controlSize(.mini)
-                        .help("歌词延后 0.5 秒")
+                    Toggle(isOn: $lyrics.autoScrollEnabled) {
+                        Label("自动滚动", systemImage: lyrics.autoScrollEnabled ? "arrow.up.and.down.text.horizontal" : "hand.draw")
+                            .font(.caption2)
+                    }
+                    .toggleStyle(.button)
+                    .controlSize(.mini)
+                    .help(lyrics.autoScrollEnabled ? "已开启同步自动滚动；点击关闭以自由手动翻看歌词" : "已关闭自动滚动，可自由上下滚动歌词")
 
-                        Text(offsetLabel)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(abs(lyrics.timeOffsetSeconds) < 0.01 ? Color.secondary : Color.accentColor)
-                            .frame(minWidth: 42)
-                            .multilineTextAlignment(.center)
-                            .onTapGesture(count: 2) {
-                                lyrics.resetOffset()
+                    if lyrics.autoScrollEnabled {
+                        HStack(spacing: 4) {
+                            Button("-0.5s") {
+                                lyrics.nudgeOffset(by: -0.5)
                             }
-                            .help("双击归零歌词偏移")
+                            .controlSize(.mini)
+                            .help("歌词延后 0.5 秒")
 
-                        Button("+0.5s") {
-                            lyrics.nudgeOffset(by: 0.5)
+                            Text(offsetLabel)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(abs(lyrics.timeOffsetSeconds) < 0.01 ? Color.secondary : Color.accentColor)
+                                .frame(minWidth: 42)
+                                .multilineTextAlignment(.center)
+                                .onTapGesture(count: 2) {
+                                    lyrics.resetOffset()
+                                }
+                                .help("双击归零歌词偏移")
+
+                            Button("+0.5s") {
+                                lyrics.nudgeOffset(by: 0.5)
+                            }
+                            .controlSize(.mini)
+                            .help("歌词提前 0.5 秒")
                         }
-                        .controlSize(.mini)
-                        .help("歌词提前 0.5 秒")
                     }
                 }
 
@@ -353,7 +364,7 @@ struct LyricsPanelView: View {
                     .padding(.vertical, 24)
                 }
                 .onChange(of: activeIndex) { _, newIdx in
-                    guard let newIdx, newIdx < doc.lines.count else { return }
+                    guard lyrics.autoScrollEnabled, let newIdx, newIdx < doc.lines.count else { return }
                     withAnimation(.easeInOut(duration: 0.28)) {
                         proxy.scrollTo(doc.lines[newIdx].id, anchor: .center)
                     }

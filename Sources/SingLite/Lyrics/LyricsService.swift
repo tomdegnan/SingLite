@@ -48,6 +48,8 @@ final class LyricsController {
     var activeDocument: LyricsDocument?
     /// Manual sync offset in seconds (useful if a karaoke intro is slightly longer/shorter than studio version).
     var timeOffsetSeconds: Double = 0.0
+    /// Toggle between live auto-scrolling synced mode and free manual-scroll lyric sheet mode.
+    var autoScrollEnabled = true
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
 
