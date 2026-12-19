@@ -2,14 +2,16 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Elevated, high-contrast Logic-style 2-track workspace with interactive In/Out audio trimming.
+/// Polished, Light & Dark adaptive Apple-native 2-track studio timeline with gridlines,
+/// region headers, multi-take switcher, and interactive In/Out audio trimming.
 struct TwoTrackStudioView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var engine: VocalMonitorEngine
     let onImportBacking: () -> Void
     @State private var isDropTargeted = false
 
-    private let headerWidth: CGFloat = 216
-    private let laneHeight: CGFloat = 104
+    private let headerWidth: CGFloat = 224
+    private let laneHeight: CGFloat = 108
 
     private var pitchBinding: Binding<Int> {
         Binding(
@@ -25,14 +27,54 @@ struct TwoTrackStudioView: View {
         )
     }
 
+    // Adaptive surface tokens that look crisp in BOTH Light Mode and Dark Mode
+    private var cardBackground: Color {
+        colorScheme == .dark
+            ? Color(nsColor: .controlBackgroundColor).opacity(0.75)
+            : Color(nsColor: .controlBackgroundColor)
+    }
+
+    private var headerColumnBackground: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.035)
+            : Color(nsColor: .windowBackgroundColor).opacity(0.70)
+    }
+
+    private var rulerBackground: Color {
+        colorScheme == .dark
+            ? Color.black.opacity(0.22)
+            : Color.primary.opacity(0.03)
+    }
+
+    private var laneBackground: Color {
+        colorScheme == .dark
+            ? Color.black.opacity(0.26)
+            : Color.primary.opacity(0.025)
+    }
+
+    private var gridLineColor: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.055)
+            : Color.black.opacity(0.06)
+    }
+
+    private var cardBorderColor: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.12)
+            : Color.black.opacity(0.09)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            // Top timeline ruler & lightweight剪辑 toggle bar
+            // Top Timeline Ruler & Trim Mode Bar
             HStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    Text("\(formatTime(engine.timelineCurrentTime)) / \(formatTime(displayTotalDuration))")
-                        .font(.caption.weight(.medium).monospacedDigit())
+                HStack(spacing: 8) {
+                    Text("\(formatTime(engine.timelineCurrentTime))")
+                        .font(.callout.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.primary)
+                    + Text(" / \(formatTime(displayTotalDuration))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
 
                     Spacer()
 
@@ -45,9 +87,9 @@ struct TwoTrackStudioView: View {
                     .disabled(!engine.hasAnyTrackContent || engine.isRecording)
                     .help("开启/关闭区间裁剪 (C)")
                 }
-                .padding(.horizontal, 12)
-                .frame(width: headerWidth, height: 32)
-                .background(Color.primary.opacity(0.05))
+                .padding(.horizontal, 14)
+                .frame(width: headerWidth, height: 34)
+                .background(headerColumnBackground)
 
                 Divider()
 
@@ -55,22 +97,17 @@ struct TwoTrackStudioView: View {
                     let width = max(proxy.size.width, 1)
                     let total = engine.timelineTotalDuration
                     ZStack(alignment: .leading) {
+                        rulerTicks(width: width, total: total)
                         if engine.hasAnyTrackContent {
-                            rulerTicks(width: width, total: total)
-                        } else {
-                            Text("时间轴")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                                .padding(.leading, 10)
+                            playheadCap(width: width, total: total)
                         }
-                        playheadHead(width: width, total: total)
                     }
                     .contentShape(Rectangle())
                     .gesture(scrubGesture(width: width, total: total))
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 32)
-                .background(Color.black.opacity(0.20))
+                .frame(height: 34)
+                .background(rulerBackground)
             }
 
             if engine.isEditMode && engine.hasAnyTrackContent {
@@ -116,7 +153,7 @@ struct TwoTrackStudioView: View {
                                 .help("伴奏升降调（±6 半音）")
                         }
                     } else {
-                        Text("拖拽或导入伴奏")
+                        Text("支持 MP3 / WAV / M4A")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
@@ -180,23 +217,28 @@ struct TwoTrackStudioView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(Color.primary.opacity(0.04))
+                .background(headerColumnBackground)
             }
         }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.75))
+        .background(cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                .strokeBorder(cardBorderColor, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.22), radius: 12, x: 0, y: 4)
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.07),
+            radius: colorScheme == .dark ? 12 : 8,
+            x: 0,
+            y: 3
+        )
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                     .background(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.10))
+                            .fill(Color.accentColor.opacity(0.08))
                     )
                     .overlay {
                         Label("松手导入伴奏轨", systemImage: "music.note.list")
@@ -266,9 +308,9 @@ struct TwoTrackStudioView: View {
             .disabled(!engine.hasActiveTrim || engine.isRecording)
             .help("直接裁掉选区之外的头尾音频（也可不应用，导出时会自动只导出选区）")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(Color.orange.opacity(0.08))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(colorScheme == .dark ? 0.10 : 0.08))
     }
 
     private var pitchLabel: String {
@@ -365,19 +407,18 @@ struct TwoTrackStudioView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(width: headerWidth, height: laneHeight, alignment: .leading)
-            .background(Color.primary.opacity(0.04))
+            .background(headerColumnBackground)
 
             Divider()
 
-            // Deeper recessed track well for crisp separation from window background
             lane()
                 .frame(maxWidth: .infinity)
                 .frame(height: laneHeight)
-                .background(Color.black.opacity(0.26))
+                .background(laneBackground)
         }
     }
 
-    // MARK: - Waveform Lanes with Trim Overlay
+    // MARK: - Waveform Lanes with Subtle Beat Grid & Trim Overlay
 
     private var backingLane: some View {
         GeometryReader { proxy in
@@ -385,32 +426,34 @@ struct TwoTrackStudioView: View {
             let total = engine.timelineTotalDuration
 
             ZStack(alignment: .leading) {
-                if engine.backingTrackName != nil, !engine.backingPeaks.isEmpty {
-                    let regionWidth = max(width * CGFloat(engine.backingDuration / total), 6)
+                laneGrid(width: width)
+
+                if let trackName = engine.backingTrackName, !engine.backingPeaks.isEmpty {
+                    let regionWidth = max(width * CGFloat(engine.backingDuration / total), 8)
                     WaveformRegionView(
+                        title: trackName,
                         peaks: engine.backingPeaks,
-                        color: engine.isBackingMuted ? .secondary : .blue
+                        color: engine.isBackingMuted ? .secondary : .blue,
+                        colorScheme: colorScheme
                     )
                     .frame(width: regionWidth, height: laneHeight - 16)
                     .padding(.vertical, 8)
                 } else {
-                    HStack(spacing: 8) {
-                        Text("拖拽音频文件到此处，或")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        Button("导入伴奏…") {
-                            onImportBacking()
-                        }
-                        .controlSize(.small)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    emptyLanePlaceholder(
+                        icon: "music.note",
+                        text: "拖拽伴奏文件到此处，或",
+                        buttonTitle: "导入伴奏…",
+                        action: onImportBacking
+                    )
                 }
 
                 if engine.isEditMode && engine.hasAnyTrackContent {
                     trimOverlay(width: width, total: total)
                 }
 
-                playheadNeedle(width: width, total: total)
+                if engine.hasAnyTrackContent {
+                    playheadNeedle(width: width, total: total)
+                }
             }
             .contentShape(Rectangle())
             .gesture(scrubGesture(width: width, total: total))
@@ -423,42 +466,169 @@ struct TwoTrackStudioView: View {
             let total = engine.timelineTotalDuration
 
             ZStack(alignment: .leading) {
+                laneGrid(width: width)
+
                 if engine.isRecording {
                     let startX = width * CGFloat(engine.recordingStartTime / total)
-                    let recW = max(width * CGFloat(engine.recordingDuration / total), 8)
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(.red.opacity(0.28))
+                    let recW = max(width * CGFloat(engine.recordingDuration / total), 10)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(.red.opacity(colorScheme == .dark ? 0.28 : 0.18))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(.red.opacity(0.85), lineWidth: 1.5)
                         )
+                        .overlay(alignment: .topLeading) {
+                            Text("正在录制…")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.red)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                        }
                         .frame(width: recW, height: laneHeight - 16)
                         .offset(x: startX)
                 } else if engine.hasRecordedVocal, !engine.recordedVocalPeaks.isEmpty {
                     let startX = width * CGFloat(engine.recordedVocalStartTime / total)
-                    let regionW = max(width * CGFloat(engine.recordedVocalDuration / total), 8)
+                    let regionW = max(width * CGFloat(engine.recordedVocalDuration / total), 10)
+                    let takeTitle = engine.recordedTakesCount > 1
+                        ? "Take \(engine.selectedTakeIndex + 1)"
+                        : "人声"
                     WaveformRegionView(
+                        title: takeTitle,
                         peaks: engine.recordedVocalPeaks,
-                        color: engine.isVocalMuted ? .secondary : .green
+                        color: engine.isVocalMuted ? .secondary : .green,
+                        colorScheme: colorScheme
                     )
                     .frame(width: regionW, height: laneHeight - 16)
                     .offset(x: startX)
                 } else {
-                    Text("点击下方「录歌」开始贴唱，录完可独立调音量与剪辑")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    emptyLanePlaceholder(
+                        icon: "mic",
+                        text: "按 R 或点击下方「开始录歌」，录完可对比多遍并剪辑",
+                        buttonTitle: nil,
+                        action: nil
+                    )
                 }
 
                 if engine.isEditMode && engine.hasAnyTrackContent {
                     trimOverlay(width: width, total: total)
                 }
 
-                playheadNeedle(width: width, total: total)
+                if engine.hasAnyTrackContent {
+                    playheadNeedle(width: width, total: total)
+                }
             }
             .contentShape(Rectangle())
             .gesture(scrubGesture(width: width, total: total))
         }
+    }
+
+    private func emptyLanePlaceholder(
+        icon: String,
+        text: String,
+        buttonTitle: String?,
+        action: (() -> Void)?
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.callout)
+                .foregroundStyle(.tertiary)
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            if let buttonTitle, let action {
+                Button(buttonTitle, action: action)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08),
+                    style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                )
+                .padding(10)
+        )
+    }
+
+    private func laneGrid(width: CGFloat) -> some View {
+        let divisions = max(Int(width / 96), 4)
+        return Canvas { context, size in
+            var path = Path()
+            for idx in 1..<divisions {
+                let x = size.width * CGFloat(idx) / CGFloat(divisions)
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+            }
+            context.stroke(path, with: .color(gridLineColor), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func rulerTicks(width: CGFloat, total: TimeInterval) -> some View {
+        let divisions = max(Int(width / 96), 4)
+        return ZStack(alignment: .leading) {
+            Canvas { context, size in
+                var path = Path()
+                for idx in 0..<divisions {
+                    let x = size.width * CGFloat(idx) / CGFloat(divisions)
+                    path.move(to: CGPoint(x: x, y: size.height - 9))
+                    path.addLine(to: CGPoint(x: x, y: size.height))
+                    // Sub-tick midpoint
+                    let midX = x + (size.width / CGFloat(divisions)) * 0.5
+                    if midX < size.width {
+                        path.move(to: CGPoint(x: midX, y: size.height - 5))
+                        path.addLine(to: CGPoint(x: midX, y: size.height))
+                    }
+                }
+                context.stroke(path, with: .color(Color.primary.opacity(0.18)), lineWidth: 1)
+            }
+            .allowsHitTesting(false)
+
+            if engine.hasAnyTrackContent {
+                ForEach(0..<divisions, id: \.self) { idx in
+                    let ratio = Double(idx) / Double(divisions)
+                    let t = ratio * displayTotalDuration
+                    let x = width * CGFloat(ratio)
+                    Text(formatTime(t))
+                        .font(.system(size: 10).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .offset(x: x + 5, y: -4)
+                }
+            } else {
+                Text("时间轴")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .padding(.leading, 10)
+            }
+        }
+    }
+
+    private func playheadCap(width: CGFloat, total: TimeInterval) -> some View {
+        let ratio = min(max(engine.timelineCurrentTime / max(total, 0.001), 0), 1)
+        let color: Color = engine.isRecording ? .red : .accentColor
+        return VStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .fill(color)
+                .frame(width: 9, height: 10)
+            Rectangle()
+                .fill(color)
+                .frame(width: 1.5, height: 24)
+        }
+        .offset(x: width * CGFloat(ratio) - 4.5)
+        .allowsHitTesting(false)
+    }
+
+    private func playheadNeedle(width: CGFloat, total: TimeInterval) -> some View {
+        let ratio = min(max(engine.timelineCurrentTime / max(total, 0.001), 0), 1)
+        let color: Color = engine.isRecording ? .red : .accentColor
+        return Rectangle()
+            .fill(color.opacity(0.9))
+            .frame(width: 1.5, height: laneHeight)
+            .offset(x: width * CGFloat(ratio))
+            .allowsHitTesting(false)
     }
 
     private func trimOverlay(width: CGFloat, total: TimeInterval) -> some View {
@@ -466,26 +636,24 @@ struct TwoTrackStudioView: View {
         let endRatio = min(max(engine.effectiveTrimEndTime / max(total, 0.001), startRatio), 1)
         let startX = width * CGFloat(startRatio)
         let endX = width * CGFloat(endRatio)
+        let dimColor = colorScheme == .dark ? Color.black.opacity(0.55) : Color.black.opacity(0.18)
 
         return ZStack(alignment: .leading) {
-            // Dimmed left trimmed-out area
             if startX > 0 {
                 Rectangle()
-                    .fill(Color.black.opacity(0.55))
+                    .fill(dimColor)
                     .frame(width: startX, height: laneHeight)
                     .allowsHitTesting(false)
             }
 
-            // Dimmed right trimmed-out area
             if endX < width {
                 Rectangle()
-                    .fill(Color.black.opacity(0.55))
+                    .fill(dimColor)
                     .frame(width: max(width - endX, 0), height: laneHeight)
                     .offset(x: endX)
                     .allowsHitTesting(false)
             }
 
-            // Left draggable trim handle
             trimHandle(isLeft: true)
                 .offset(x: max(startX - 5, 0))
                 .gesture(
@@ -496,7 +664,6 @@ struct TwoTrackStudioView: View {
                         }
                 )
 
-            // Right draggable trim handle
             trimHandle(isLeft: false)
                 .offset(x: min(max(endX - 5, 0), max(width - 10, 0)))
                 .gesture(
@@ -517,48 +684,15 @@ struct TwoTrackStudioView: View {
 
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .fill(Color.orange)
-                .frame(width: 10, height: 26)
+                .frame(width: 11, height: 28)
                 .overlay(
                     Image(systemName: isLeft ? "chevron.right" : "chevron.left")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.black)
+                        .font(.system(size: 7.5, weight: .bold))
+                        .foregroundStyle(.white)
                 )
         }
         .frame(width: 14, height: laneHeight)
         .contentShape(Rectangle())
-    }
-
-    private func rulerTicks(width: CGFloat, total: TimeInterval) -> some View {
-        let divisions = max(Int(width / 96), 4)
-        return ZStack(alignment: .leading) {
-            ForEach(0..<divisions, id: \.self) { idx in
-                let ratio = Double(idx) / Double(divisions)
-                let t = ratio * displayTotalDuration
-                let x = width * CGFloat(ratio)
-                Text(formatTime(t))
-                    .font(.system(size: 10).monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                    .offset(x: x + 6)
-            }
-        }
-    }
-
-    private func playheadHead(width: CGFloat, total: TimeInterval) -> some View {
-        let ratio = min(max(engine.timelineCurrentTime / max(total, 0.001), 0), 1)
-        return Rectangle()
-            .fill(Color.accentColor)
-            .frame(width: 2, height: 32)
-            .offset(x: width * CGFloat(ratio))
-            .allowsHitTesting(false)
-    }
-
-    private func playheadNeedle(width: CGFloat, total: TimeInterval) -> some View {
-        let ratio = min(max(engine.timelineCurrentTime / max(total, 0.001), 0), 1)
-        return Rectangle()
-            .fill(Color.white.opacity(0.9))
-            .frame(width: 1.5, height: laneHeight)
-            .offset(x: width * CGFloat(ratio))
-            .allowsHitTesting(false)
     }
 
     private func scrubGesture(width: CGFloat, total: TimeInterval) -> some Gesture {
@@ -589,24 +723,26 @@ struct TwoTrackStudioView: View {
 }
 
 private struct WaveformRegionView: View {
+    let title: String
     let peaks: [Float]
     let color: Color
+    let colorScheme: ColorScheme
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(color.opacity(0.22))
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(color.opacity(colorScheme == .dark ? 0.22 : 0.13))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(color.opacity(0.60), lineWidth: 1.2)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(color.opacity(colorScheme == .dark ? 0.58 : 0.42), lineWidth: 1)
                 )
 
             Canvas { context, size in
                 guard !peaks.isEmpty else { return }
                 let count = peaks.count
                 let barWidth = max(size.width / CGFloat(count), 1.0)
-                let midY = size.height * 0.5
-                let maxHalfH = size.height * 0.42
+                let midY = size.height * 0.54
+                let maxHalfH = size.height * 0.36
 
                 var path = Path()
                 for i in 0..<count {
@@ -615,9 +751,26 @@ private struct WaveformRegionView: View {
                     path.move(to: CGPoint(x: x, y: midY - h))
                     path.addLine(to: CGPoint(x: x, y: midY + h))
                 }
-                context.stroke(path, with: .color(color.opacity(0.95)), lineWidth: max(barWidth * 0.55, 1.2))
+                context.stroke(
+                    path,
+                    with: .color(color.opacity(colorScheme == .dark ? 0.92 : 0.80)),
+                    lineWidth: max(barWidth * 0.52, 1.2)
+                )
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 6)
+
+            // Crisp DAW-style region header pill
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule()
+                        .fill(colorScheme == .dark ? Color.black.opacity(0.42) : Color.white.opacity(0.78))
+                )
+                .padding(5)
         }
     }
 }

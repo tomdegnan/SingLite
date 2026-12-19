@@ -270,44 +270,40 @@ struct ContentView: View {
     private var vocalInspector: some View {
         Form {
             Section("人声预设") {
-                Menu {
-                    Section("内置预设") {
-                        ForEach(VocalPreset.allCases) { preset in
-                            Button {
-                                engine.applyPreset(preset)
-                            } label: {
-                                if engine.activeCustomPresetID == nil && engine.settings.preset == preset {
-                                    Label(preset.title, systemImage: "checkmark")
-                                } else {
-                                    Text(preset.title)
+                LabeledContent("当前预设") {
+                    Menu(activePresetDisplayName) {
+                        Section("内置预设") {
+                            ForEach(VocalPreset.allCases) { preset in
+                                Button {
+                                    engine.applyPreset(preset)
+                                } label: {
+                                    if engine.activeCustomPresetID == nil && engine.settings.preset == preset {
+                                        Label(preset.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(preset.title)
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if !engine.customPresets.isEmpty {
-                        Section("我的预设") {
-                            ForEach(engine.customPresets) { custom in
-                                Button {
-                                    engine.applyCustomPreset(custom)
-                                } label: {
-                                    if engine.activeCustomPresetID == custom.id {
-                                        Label(custom.name, systemImage: "checkmark")
-                                    } else {
-                                        Text(custom.name)
+                        if !engine.customPresets.isEmpty {
+                            Section("我的预设") {
+                                ForEach(engine.customPresets) { custom in
+                                    Button {
+                                        engine.applyCustomPreset(custom)
+                                    } label: {
+                                        if engine.activeCustomPresetID == custom.id {
+                                            Label(custom.name, systemImage: "checkmark")
+                                        } else {
+                                            Text(custom.name)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                } label: {
-                    HStack {
-                        Text("预设")
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Text(activePresetDisplayName)
-                            .foregroundStyle(.secondary)
-                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
 
                 Text(activePresetSubtitle)
