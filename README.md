@@ -16,6 +16,23 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv2%2B-lightgrey?style=flat-square" alt="GPLv2+" /></a>
 </p>
 
+<p align="center">
+  <img src="Resources/screenshots/studio-hero.png" width="100%" alt="SingLite Studio — ~6.5 ms Live Vocal Monitoring, 2-Track Waveform Recording & Synced Lyrics" />
+</p>
+
+<table>
+  <tr>
+    <td width="55%" valign="top">
+      <img src="Resources/screenshots/smart-key-finder.png" width="100%" alt="Smart Key Finder — 5s A Cappella Matcher & Instant Chorus Loop" />
+      <p align="center"><sub><strong>Smart Key Finder</strong> · 5s a cappella voice matcher + instant chorus loop</sub></p>
+    </td>
+    <td width="45%" valign="top">
+      <img src="Resources/screenshots/vocal-chains.png" width="100%" alt="7 Studio & brat Club Vocal Chains" />
+      <p align="center"><sub><strong>7 Vocal Chains</strong> · Modern Pop, Airy Doubler, Warm Tape, <code>brat</code> Club & Smart Vocal Pocket</sub></p>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## Why SingLite?
