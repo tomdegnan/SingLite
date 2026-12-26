@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     private static let hasSeenWelcomeKey = "singlite.hasSeenWelcome"
 
+    @Environment(\.colorScheme) private var colorScheme
     @Bindable var engine: VocalMonitorEngine
     @State private var lyrics = LyricsController()
     @State private var isPinnedOnTop = false
@@ -21,6 +22,38 @@ struct ContentView: View {
     @State private var showWelcomeSheet = false
 
     private var L: AppLanguage { engine.language }
+
+    private var mintAccent: Color {
+        colorScheme == .dark
+            ? Color(red: 0.14, green: 0.82, blue: 0.59)
+            : Color(red: 0.05, green: 0.64, blue: 0.45)
+    }
+
+    private var canvasBackground: some ShapeStyle {
+        if colorScheme == .dark {
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [
+                        Color(white: 0.085),
+                        Color(white: 0.065)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+        } else {
+            return AnyShapeStyle(
+                LinearGradient(
+                    colors: [
+                        Color(nsColor: .windowBackgroundColor),
+                        Color(nsColor: .underPageBackgroundColor).opacity(0.35)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,33 +78,43 @@ struct ContentView: View {
                 Divider()
             }
 
-            VStack(spacing: 18) {
-                TwoTrackStudioView(
-                    engine: engine,
-                    onImportBacking: presentBackingTrackPicker
-                )
+            VStack(spacing: 14) {
+                GeometryReader { stageProxy in
+                    let spacing: CGFloat = 12
+                    let fullH = max(stageProxy.size.height, 270)
+                    let timelineH = showLyrics
+                        ? min(max(round((fullH - spacing) * 0.54), 264), 420)
+                        : fullH
+                    let lyricsH = max(fullH - spacing - timelineH, 160)
 
-                if showLyrics {
-                    LyricsPanelView(engine: engine, lyrics: lyrics)
-                        .frame(minHeight: 190, maxHeight: .infinity)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                } else {
-                    Spacer(minLength: 8)
+                    VStack(spacing: spacing) {
+                        TwoTrackStudioView(
+                            engine: engine,
+                            onImportBacking: presentBackingTrackPicker
+                        )
+                        .frame(height: timelineH)
+
+                        if showLyrics {
+                            LyricsPanelView(engine: engine, lyrics: lyrics)
+                                .frame(height: lyricsH)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+                    }
                 }
+                .frame(minHeight: showLyrics ? 440 : 270, maxHeight: .infinity)
 
                 centeredStudioDock
-
-                if !showLyrics {
-                    Spacer(minLength: 8)
-                }
             }
-            .padding(20)
-            .animation(.easeInOut(duration: 0.2), value: showLyrics)
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            .padding(.bottom, 14)
+            .animation(.easeOut(duration: 0.2), value: showLyrics)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(canvasBackground)
         .inspector(isPresented: $showInspector) {
             vocalInspector
-                .inspectorColumnWidth(min: 280, ideal: 310, max: 360)
+                .inspectorColumnWidth(min: 286, ideal: 316, max: 364)
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
@@ -79,10 +122,16 @@ struct ContentView: View {
                     showAudioRoutePopover.toggle()
                 } label: {
                     HStack(spacing: 6) {
+                        Circle()
+                            .fill(routeDotColor)
+                            .frame(width: 6.5, height: 6.5)
+
                         Image(systemName: routeWarning != nil ? "exclamationmark.triangle.fill" : "headphones")
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(routeWarning != nil ? Color.orange : .primary)
+
                         Text(compactRouteLabel)
-                            .font(.callout)
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded).monospacedDigit())
                             .lineLimit(1)
                     }
                 }
@@ -126,7 +175,7 @@ struct ContentView: View {
                 .help(L.t("显示或隐藏右侧人声调音台", "Toggle right vocal inspector"))
             }
         }
-        .background(WindowPinBridge(isPinnedOnTop: isPinnedOnTop))
+        .background(WindowPinBridge(isPinnedOnTop: isPinnedOnTop, engine: engine))
         .onAppear {
             if !UserDefaults.standard.bool(forKey: Self.hasSeenWelcomeKey) {
                 showWelcomeSheet = true
@@ -148,6 +197,11 @@ struct ContentView: View {
         .onChange(of: showSavePresetPopover) { _, open in
             engine.isTextInputFocused = open
         }
+        .onChange(of: engine.backingTrackName) { _, newName in
+            if let newName, !newName.isEmpty {
+                lyrics.autoMatchForBackingTrack(named: newName, duration: engine.backingDuration)
+            }
+        }
         .sheet(isPresented: $showExportSheet) {
             exportOptionsSheet
         }
@@ -162,15 +216,22 @@ struct ContentView: View {
     // MARK: - Prominent Centered Monitor + Record Studio Dock
 
     private var centeredStudioDock: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(statusDotColor)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 6.5, height: 6.5)
+                    .shadow(color: statusDotColor.opacity(0.55), radius: 3)
                 Text(statusPromptText)
-                    .font(.caption)
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.035) : Color.black.opacity(0.03))
+            )
 
             HStack(spacing: 14) {
                 Button {
@@ -178,14 +239,14 @@ struct ContentView: View {
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: engine.isMonitoring ? "mic.fill" : "mic.slash")
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.system(size: 16.5, weight: .semibold))
                         Text(engine.isMonitoring ? L.t("监听中", "Monitoring") : L.t("开启监听", "Monitor"))
-                            .font(.system(size: 15.5, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                     }
-                    .frame(minWidth: 148, minHeight: 34)
+                    .frame(minWidth: 146, minHeight: 34)
                 }
                 .buttonStyle(.glassProminent)
-                .tint(engine.isMonitoring ? .green : .accentColor)
+                .tint(engine.isMonitoring ? mintAccent : .accentColor)
                 .controlSize(.extraLarge)
                 .help(L.t("开启或停止低延迟实时监听 (M)", "Toggle low-latency vocal monitor (M)"))
 
@@ -193,28 +254,44 @@ struct ContentView: View {
                     engine.toggleRecording()
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: engine.isRecording ? "stop.fill" : "record.circle")
-                            .font(.system(size: 17, weight: .semibold))
-                        Text(
-                            engine.isRecording
-                                ? formatTime(engine.recordingDuration)
-                                : (engine.hasRecordedVocal ? L.t("重录", "Re-record") : L.t("开始录歌", "Record"))
+                        Image(
+                            systemName: engine.recordingCountdown != nil
+                                ? "timer"
+                                : (engine.isRecording ? "stop.fill" : "record.circle")
                         )
-                        .font(.system(size: 15.5, weight: .semibold).monospacedDigit())
+                        .font(.system(size: 16.5, weight: .semibold))
+
+                        Text(recordButtonLabel)
+                            .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
                     }
-                    .frame(minWidth: 148, minHeight: 34)
+                    .frame(minWidth: 146, minHeight: 34)
                 }
                 .buttonStyle(.glassProminent)
-                .tint(engine.isRecording ? .red : .orange)
+                .tint((engine.isRecording || engine.recordingCountdown != nil) ? .red : .orange)
                 .controlSize(.extraLarge)
                 .help(L.t("开始或停止贴唱录歌 (R)", "Start or stop recording (R)"))
+
+                Toggle(isOn: $engine.countdownEnabled) {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "timer")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text("3s")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+                    }
+                    .padding(.horizontal, 3)
+                    .frame(height: 26)
+                }
+                .toggleStyle(.button)
+                .tint(.orange)
+                .disabled(engine.isRecording)
+                .help(L.t("录歌前 3 秒预备倒计时（先开耳返，倒数 3·2·1 后开录）", "3-second pre-record countdown (enables monitor first, then starts recording)"))
 
                 ControlGroup {
                     Button {
                         engine.seekTimeline(to: engine.hasActiveTrim ? engine.trimStartTime : 0)
                     } label: {
                         Image(systemName: "backward.end.fill")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .semibold))
                             .frame(width: 24, height: 28)
                     }
                     .disabled(!engine.hasAnyTrackContent || engine.isRecording)
@@ -224,7 +301,7 @@ struct ContentView: View {
                         engine.toggleTimelinePlayback()
                     } label: {
                         Image(systemName: engine.isPlayingTimeline ? "pause.fill" : "play.fill")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .semibold))
                             .frame(width: 28, height: 28)
                     }
                     .disabled(!engine.hasAnyTrackContent || engine.isRecording)
@@ -237,15 +314,12 @@ struct ContentView: View {
                 .controlSize(.large)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 13)
+            .padding(.vertical, 12)
             .glassEffect(.regular, in: .capsule)
 
-            VStack(spacing: 6) {
-                ProgressView(value: engine.isMonitoring ? engine.inputLevel : 0, total: 1.0)
-                    .progressViewStyle(.linear)
-                    .tint(engine.inputLevel > 0.85 ? .orange : .green)
-                    .animation(.linear(duration: 0.05), value: engine.inputLevel)
-                    .frame(maxWidth: 360)
+            VStack(spacing: 5) {
+                studioInputMeterBar
+                    .frame(width: 296, height: 12)
 
                 if let warning = routeWarning {
                     Button {
@@ -261,14 +335,71 @@ struct ContentView: View {
         }
     }
 
+    private var studioInputMeterBar: some View {
+        let level = engine.isMonitoring ? min(max(engine.inputLevel, 0), 1) : 0
+
+        return HStack(spacing: 7) {
+            Image(systemName: "waveform")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(engine.isMonitoring ? mintAccent : .secondary.opacity(0.4))
+
+            GeometryReader { proxy in
+                let fullW = max(proxy.size.width, 1)
+                let activeW = fullW * CGFloat(level)
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08))
+
+                    if activeW > 1 {
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: level > 0.85
+                                        ? [mintAccent, .orange, .red]
+                                        : [mintAccent.opacity(0.85), mintAccent],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(activeW, 5))
+                    }
+                }
+            }
+            .frame(height: 5)
+            .animation(.linear(duration: 0.05), value: level)
+        }
+    }
+
+    private var recordButtonLabel: String {
+        if let sec = engine.recordingCountdown {
+            return L.t("准备 \(sec)…", "Ready \(sec)…")
+        }
+        if engine.isRecording {
+            return formatTime(engine.recordingDuration)
+        }
+        return engine.hasRecordedVocal ? L.t("重录", "Re-record") : L.t("开始录歌", "Record")
+    }
+
     private var statusDotColor: Color {
-        if engine.isRecording { return .red }
-        if engine.isMonitoring { return .green }
+        if engine.isRecording || engine.recordingCountdown != nil { return .red }
+        if engine.isMonitoring { return mintAccent }
         if engine.isPlayingTimeline { return .blue }
         return .secondary.opacity(0.4)
     }
 
+    private var routeDotColor: Color {
+        if routeWarning != nil { return .orange }
+        guard let ms = engine.roundTripLatencyMs else { return .secondary.opacity(0.5) }
+        if ms <= 10.0 { return mintAccent }
+        if ms <= 20.0 { return .blue }
+        return .orange
+    }
+
     private var statusPromptText: String {
+        if let sec = engine.recordingCountdown {
+            return L.t("预备倒计时 \(sec) 秒（耳返已开） · 按 R 或 Esc 取消", "Starting in \(sec)s (Monitor active) · Press R or Esc to cancel")
+        }
         if engine.isRecording {
             return L.t("正在贴唱录制 · 按 R 停止并进入回放", "Recording · Press R to stop and review")
         }
@@ -353,14 +484,14 @@ struct ContentView: View {
         .frame(width: 350, height: 390)
     }
 
-    // MARK: - Native Right-Side Vocal Inspector
+    // MARK: - Refined Right-Side Vocal Inspector
 
     private var vocalInspector: some View {
         Form {
-            Section(L.t("人声预设", "Vocal Preset")) {
-                LabeledContent(L.t("当前预设", "Preset")) {
-                    Menu(activePresetDisplayName) {
-                        Section(L.t("内置预设", "Built-in")) {
+            Section(L.t("人声风格预设", "Vocal Style")) {
+                LabeledContent {
+                    Menu {
+                        Section(L.t("内置声学链", "Studio Chains")) {
                             ForEach(VocalPreset.allCases) { preset in
                                 Button {
                                     engine.applyPreset(preset)
@@ -368,7 +499,7 @@ struct ContentView: View {
                                     if engine.activeCustomPresetID == nil && engine.settings.preset == preset {
                                         Label(L.presetTitle(preset), systemImage: "checkmark")
                                     } else {
-                                        Text(L.presetTitle(preset))
+                                        Label(L.presetTitle(preset), systemImage: preset.symbolName)
                                     }
                                 }
                             }
@@ -383,34 +514,60 @@ struct ContentView: View {
                                         if engine.activeCustomPresetID == custom.id {
                                             Label(custom.name, systemImage: "checkmark")
                                         } else {
-                                            Text(custom.name)
+                                            Label(custom.name, systemImage: "person.wave.2")
                                         }
                                     }
                                 }
                             }
                         }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(activePresetDisplayName)
+                                .fontWeight(.semibold)
+                            if activeCustomPreset == nil && engine.settings.preset == .brat {
+                                Text("brat")
+                                    .font(.system(size: 9.5, weight: .black, design: .rounded))
+                                    .foregroundStyle(Color.black)
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 1)
+                                    .background(Color(red: 0.54, green: 0.81, blue: 0.0), in: Capsule())
+                            } else if activeCustomPreset == nil && (engine.settings.preset == .modernPop || engine.settings.preset == .airyDoubler) {
+                                Text("STUDIO")
+                                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                    .foregroundStyle(mintAccent)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(mintAccent.opacity(0.16), in: Capsule())
+                            }
+                        }
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: engine.settings.preset.symbolName)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(mintAccent)
+                        Text(L.t("当前预设", "Preset"))
+                    }
                 }
 
                 Text(activePresetSubtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
                     Button {
                         newPresetName = activeCustomPreset?.name ?? L.t("我的声线", "My Vocal")
                         showSavePresetPopover = true
                     } label: {
-                        Label(L.t("存为预设…", "Save Preset…"), systemImage: "plus.circle")
+                        Label(L.t("存为预设…", "Save…"), systemImage: "plus.circle")
                     }
                     .controlSize(.small)
                     .popover(isPresented: $showSavePresetPopover, arrowEdge: .bottom) {
                         savePresetPopoverContent
                     }
-
-                    Spacer()
 
                     if let custom = activeCustomPreset {
                         Button(role: .destructive) {
@@ -420,12 +577,23 @@ struct ContentView: View {
                         }
                         .controlSize(.small)
                     }
+
+                    Spacer()
+
+                    Button {
+                        engine.resetToDefaults()
+                    } label: {
+                        Label(L.t("恢复默认", "Reset"), systemImage: "arrow.counterclockwise")
+                    }
+                    .controlSize(.small)
+                    .help(L.t("恢复当前预设默认参数 (⌥⌘0)", "Reset current vocal parameters to default (⌥⌘0)"))
                 }
             }
 
-            Section(L.t("电平与净化", "Levels & Cleanup")) {
+            Section(L.t("电平与人声净化", "Levels & Cleanup")) {
                 inspectorSlider(
                     title: L.t("人声音量", "Vocal Volume"),
+                    icon: "speaker.wave.2",
                     valueText: L.formattedOutputVolume(engine.settings),
                     value: $engine.settings.outputVolume,
                     range: VocalSettings.minOutputVolume...VocalSettings.maxOutputVolume,
@@ -434,6 +602,7 @@ struct ContentView: View {
 
                 inspectorSlider(
                     title: L.t("话筒增益", "Mic Gain"),
+                    icon: "mic",
                     valueText: engine.settings.formattedGainDB,
                     value: $engine.settings.gainDB,
                     range: VocalSettings.minGainDB...VocalSettings.maxGainDB,
@@ -441,7 +610,8 @@ struct ContentView: View {
                 )
 
                 inspectorSlider(
-                    title: L.t("降噪", "Noise Reduction"),
+                    title: L.t("环境降噪", "Noise Gate"),
+                    icon: "waveform.badge.minus",
                     valueText: engine.settings.formattedNoiseReductionPercent,
                     value: $engine.settings.noiseReduction,
                     range: 0.0...1.0,
@@ -449,7 +619,8 @@ struct ContentView: View {
                 )
 
                 inspectorSlider(
-                    title: L.t("压缩", "Compressor"),
+                    title: L.t("动态压缩", "Compressor"),
+                    icon: "arrow.down.right.and.arrow.up.left",
                     valueText: engine.settings.formattedCompressorPercent,
                     badgeText: engine.isMonitoring && engine.gainReductionDB >= 0.4
                         ? String(format: "-%.1f dB", engine.gainReductionDB)
@@ -460,7 +631,8 @@ struct ContentView: View {
                 )
 
                 inspectorSlider(
-                    title: L.t("齿音消除", "De-Esser"),
+                    title: L.t("齿音柔化", "De-Esser"),
+                    icon: "waveform.path",
                     valueText: engine.settings.formattedDeEssPercent,
                     value: $engine.settings.deEssAmount,
                     range: 0.0...1.0,
@@ -468,29 +640,47 @@ struct ContentView: View {
                 )
             }
 
-            Section(L.t("空间效果", "Space")) {
+            Section {
                 inspectorSlider(
-                    title: L.t("混响", "Reverb"),
+                    title: L.t("空间混响", "Reverb"),
+                    icon: "sparkles",
                     valueText: engine.settings.formattedReverbPercent,
                     value: $engine.settings.reverbAmount,
                     range: 0.0...1.0,
-                    defaultValue: engine.settings.preset.defaultSettings().reverbAmount
+                    defaultValue: engine.settings.preset.defaultSettings().reverbAmount,
+                    tint: mintAccent
                 )
 
                 inspectorSlider(
-                    title: L.t("回声", "Echo"),
+                    title: (engine.settings.preset == .airyDoubler || engine.settings.preset == .brat)
+                        ? L.t("双轨微宽 / 尾音", "Doubler & Slap")
+                        : L.t("立体声延迟", "Stereo Delay"),
+                    icon: (engine.settings.preset == .airyDoubler || engine.settings.preset == .brat) ? "person.2.wave.2" : "repeat",
                     valueText: engine.settings.formattedEchoPercent,
                     value: $engine.settings.echoAmount,
                     range: 0.0...1.0,
-                    defaultValue: engine.settings.preset.defaultSettings().echoAmount
+                    defaultValue: engine.settings.preset.defaultSettings().echoAmount,
+                    tint: mintAccent
                 )
-            }
 
-            Section {
-                Button(L.t("恢复默认人声参数", "Reset to Defaults")) {
-                    engine.resetToDefaults()
+                Toggle(isOn: $engine.vocalPocketEnabled) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.wave.2.fill")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(engine.vocalPocketEnabled ? mintAccent : .secondary)
+                            .frame(width: 14)
+                        Text(L.t("伴奏智能让位", "Smart Vocal Pocket"))
+                            .font(.system(size: 13, weight: .medium))
+                    }
                 }
-                .frame(maxWidth: .infinity)
+                .tint(mintAccent)
+                .help(L.t("开口唱时自动将伴奏中频轻微柔化约 1.5 dB，让人声更自然地嵌进伴奏", "Gently carves ~1.5 dB of midrange space in the backing track while you sing"))
+            } header: {
+                Text(L.t("空间氛围（精细监听范围）", "Space & Ambience"))
+            } footer: {
+                Text(L.t("双击任意参数名称可快速恢复该预设的推荐值。", "Double-click any parameter title to reset to its recommended value."))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
         }
         .formStyle(.grouped)
@@ -498,37 +688,56 @@ struct ContentView: View {
 
     private func inspectorSlider(
         title: String,
+        icon: String,
         valueText: String,
         badgeText: String? = nil,
         value: Binding<Double>,
         range: ClosedRange<Double>,
-        defaultValue: Double
+        defaultValue: Double,
+        tint: Color? = nil
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
+
                 Text(title)
-                    .onTapGesture(count: 2) {
-                        value.wrappedValue = defaultValue
-                    }
-                    .help(L.t("双击恢复默认值", "Double-click to reset"))
+                    .font(.system(size: 13, weight: .medium))
 
                 Spacer()
 
                 if let badgeText {
                     Text(badgeText)
-                        .font(.caption.monospacedDigit())
+                        .font(.system(size: 10.5, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.orange)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.14), in: Capsule())
                 }
 
                 Text(valueText)
-                    .font(.callout.monospacedDigit())
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .frame(minWidth: 42, alignment: .trailing)
             }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                value.wrappedValue = defaultValue
+            }
+            .help(L.t("双击恢复默认值", "Double-click to reset"))
 
-            Slider(value: value, in: range)
-                .controlSize(.small)
+            if let tint {
+                Slider(value: value, in: range)
+                    .controlSize(.small)
+                    .tint(tint)
+            } else {
+                Slider(value: value, in: range)
+                    .controlSize(.small)
+            }
         }
-        .padding(.vertical, 1)
+        .padding(.vertical, 1.5)
     }
 
     private var compactRouteLabel: String {
@@ -540,7 +749,7 @@ struct ContentView: View {
     }
 
     private func latencyColor(_ ms: Double) -> Color {
-        if ms <= 10.0 { return .green }
+        if ms <= 10.0 { return mintAccent }
         if ms <= 20.0 { return .primary }
         return .orange
     }
@@ -595,8 +804,8 @@ struct ContentView: View {
     private var activePresetSubtitle: String {
         if activeCustomPreset != nil {
             return L.t(
-                "自定义预设（基于 \(L.presetTitle(engine.settings.preset)) 声场）",
-                "Custom preset (using \(L.presetTitle(engine.settings.preset)) space)"
+                "自定义预设（基于 \(L.presetTitle(engine.settings.preset)) 声学链）",
+                "Custom preset (using \(L.presetTitle(engine.settings.preset)) chain)"
             )
         }
         return L.presetSubtitle(engine.settings.preset)
@@ -607,7 +816,7 @@ struct ContentView: View {
             Text(L.t("保存为自定义预设", "Save Custom Preset"))
                 .font(.headline)
 
-            TextField(L.t("例如：我的 KTV 声线", "e.g. My KTV Vocal"), text: $newPresetName)
+            TextField(L.t("例如：我的棚录声线", "e.g. My Studio Vocal"), text: $newPresetName)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit {
                     commitSaveCustomPreset()
@@ -656,8 +865,8 @@ struct ContentView: View {
                     Toggle(L.t("结尾 2 秒渐弱淡出", "2-Second Ending Fade-Out"), isOn: $exportFadeOutEnding)
 
                     Text(L.t(
-                        "导出时会自动在头尾加入 15 ms 防爆音微淡入淡出；若设置了裁剪区间，仅导出选区内容。",
-                        "Applies automatic 15 ms anti-click fades. If a trim range is set, only the selected range is exported."
+                        "导出时会自动完成流媒体响度优化、防爆音限幅与头尾 15 ms 微淡入淡出；若有裁剪选区仅导出选区。",
+                        "Automatically applies streaming loudness optimization, true-peak limiting, and 15 ms anti-click fades."
                     ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -728,27 +937,68 @@ extension Notification.Name {
 
 private struct WindowPinBridge: NSViewRepresentable {
     let isPinnedOnTop: Bool
+    let engine: VocalMonitorEngine
+
+    final class Coordinator: NSObject {
+        var engine: VocalMonitorEngine
+        weak var hookedCloseButton: NSButton?
+        weak var originalTarget: AnyObject?
+        var originalAction: Selector?
+
+        init(engine: VocalMonitorEngine) {
+            self.engine = engine
+        }
+
+        @MainActor
+        @objc func handleCloseButton(_ sender: NSButton) {
+            if let delegate = NSApp.delegate as? SingLiteAppDelegate {
+                guard delegate.confirmDiscardUnexportedRecordingIfNeeded(engine: engine) else {
+                    return
+                }
+            }
+            if let action = originalAction {
+                NSApp.sendAction(action, to: originalTarget, from: sender)
+            } else {
+                sender.window?.close()
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(engine: engine)
+    }
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
+        let coordinator = context.coordinator
         Task { @MainActor in
-            apply(to: view.window)
+            apply(to: view.window, coordinator: coordinator)
         }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.engine = engine
         Task { @MainActor in
-            apply(to: nsView.window)
+            apply(to: nsView.window, coordinator: coordinator)
         }
     }
 
     @MainActor
-    private func apply(to window: NSWindow?) {
+    private func apply(to window: NSWindow?, coordinator: Coordinator) {
         guard let window else { return }
         window.level = isPinnedOnTop ? .floating : .normal
         window.collectionBehavior = isPinnedOnTop
             ? [.canJoinAllSpaces, .fullScreenAuxiliary]
             : [.managed]
+        if let closeBtn = window.standardWindowButton(.closeButton),
+           coordinator.hookedCloseButton !== closeBtn {
+            coordinator.hookedCloseButton = closeBtn
+            coordinator.originalTarget = closeBtn.target
+            coordinator.originalAction = closeBtn.action
+            closeBtn.target = coordinator
+            closeBtn.action = #selector(Coordinator.handleCloseButton(_:))
+        }
     }
 }

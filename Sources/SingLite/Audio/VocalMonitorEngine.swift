@@ -36,6 +36,8 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
 
     // Vocal FX atomics
     let presetIndex = Atomic<Int>(0)
+    /// `-1` = chromatic, `0..<12` = Major root, `12..<24` = Minor root (`root + 12`)
+    let musicalKeyCode = Atomic<Int>(-1)
     let outputVolumeBits = Atomic<UInt32>(Float(1.0).bitPattern)
     let targetGainBits = Atomic<UInt32>(Float(1.0).bitPattern)
     let noiseReductionBits = Atomic<UInt32>(Float(0.30).bitPattern)
@@ -50,9 +52,16 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
     // Backing track playback state (non-blocking on audio thread)
     private let backingLock = OSAllocatedUnfairLock<BackingTrackData?>(initialState: nil)
     let isPlayingBacking = Atomic<Bool>(false)
+    let isLoopingBacking = Atomic<Bool>(false)
     let backingPlayhead = Atomic<Int>(0)
     let backingVolumeBits = Atomic<UInt32>(Float(0.85).bitPattern)
     let isBackingMuted = Atomic<Bool>(false)
+    let vocalPocketEnabled = Atomic<Bool>(true)
+    private var pocketDucker: VocalPocketDucker
+
+    // Dry mic pitch tap for 5s Smart Key Finder
+    private let pitchTapLock = OSAllocatedUnfairLock<MonoPitchRingBuffer?>(initialState: nil)
+    let isCapturingPitchTap = Atomic<Bool>(false)
 
     // Vocal stem recording ring buffer (captures processed vocal stem ONLY for post-mix balance!)
     private let ringBufferLock = OSAllocatedUnfairLock<StereoRingBuffer?>(initialState: nil)
@@ -63,6 +72,7 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
         self.deviceID = deviceID
         self.sampleRate = sampleRate
         self.processor = VocalProcessor(sampleRate: sampleRate)
+        self.pocketDucker = VocalPocketDucker(sampleRate: sampleRate)
 
         self.dryBufL = .allocate(capacity: Self.maxFrames)
         self.dryBufR = .allocate(capacity: Self.maxFrames)
@@ -180,8 +190,31 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
 
     func setBackingTrack(_ track: BackingTrackData?, playhead: Int = 0) {
         isPlayingBacking.store(false, ordering: .releasing)
+        isLoopingBacking.store(false, ordering: .relaxed)
         backingLock.withLock { $0 = track }
         backingPlayhead.store(max(playhead, 0), ordering: .releasing)
+    }
+
+    /// Seamlessly swaps a short 14s chorus preview slice mid-playback without dropping out or resetting the beat!
+    func swapLoopingChorusSlice(_ slice: BackingTrackData, startPlaying: Bool) {
+        let currentOffset = backingPlayhead.load(ordering: .relaxed)
+        let safeOffset = slice.frameCount > 0 ? (max(currentOffset, 0) % slice.frameCount) : 0
+        backingLock.withLock { $0 = slice }
+        backingPlayhead.store(safeOffset, ordering: .relaxed)
+        isLoopingBacking.store(true, ordering: .relaxed)
+        if startPlaying {
+            isPlayingBacking.store(true, ordering: .releasing)
+        }
+    }
+
+    func setPitchTapBuffer(_ buffer: MonoPitchRingBuffer?) {
+        if let buffer {
+            pitchTapLock.withLock { $0 = buffer }
+            isCapturingPitchTap.store(true, ordering: .releasing)
+        } else {
+            isCapturingPitchTap.store(false, ordering: .releasing)
+            pitchTapLock.withLock { $0 = nil }
+        }
     }
 
     func setBackingVolume(_ volume: Double) {
@@ -314,7 +347,11 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
         guard frames > 0 else { return }
 
         let idx = presetIndex.load(ordering: .relaxed)
-        let preset = (idx >= 0 && idx < Self.allPresets.count) ? Self.allPresets[idx] : .ktv
+        let preset = (idx >= 0 && idx < Self.allPresets.count) ? Self.allPresets[idx] : .modernPop
+        let keyCode = musicalKeyCode.load(ordering: .relaxed)
+        let activeMusicalKey: MusicalKey? = keyCode >= 0
+            ? MusicalKey(rootPitchClass: keyCode % 12, isMinor: keyCode >= 12)
+            : nil
         let outputVolume = Float(bitPattern: outputVolumeBits.load(ordering: .relaxed))
         let targetGain = Float(bitPattern: targetGainBits.load(ordering: .relaxed))
         let noiseReduction = Float(bitPattern: noiseReductionBits.load(ordering: .relaxed))
@@ -333,9 +370,12 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
 
         guard let inPtr0, let outPtr0 else { return }
 
-        // Stage 1: Front-End (80Hz HPF -> Mic Gain -> Noise Reduction -> Compressor -> De-Esser)
+        // Stage 1: Front-End (HPF -> Mic Gain -> Noise Reduction -> Studio EQ -> Compression -> De-Esser)
         var sumEnergy: Float = 0.0
         var peakGR: Float = 0.0
+        let capturingPitch = isCapturingPitchTap.load(ordering: .acquiring)
+        let activePitchTap: MonoPitchRingBuffer? = capturingPitch ? (pitchTapLock.withLockIfAvailable { $0 } ?? nil) : nil
+        let pitchPreGain = max(targetGain, 1.0)
 
         for i in 0..<frames {
             let inL: Float
@@ -353,9 +393,15 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
                 inR = inPtr0[base + 1]
             }
 
+            if let tap = activePitchTap {
+                tap.push(0.5 * (inL + inR) * pitchPreGain)
+            }
+
             let front = processor.processFrontEnd(
                 inL: inL,
                 inR: inR,
+                preset: preset,
+                musicalKey: activeMusicalKey,
                 targetGainLinear: targetGain,
                 noiseReduction: noiseReduction,
                 compressorAmount: compAmount,
@@ -394,6 +440,7 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
         let postRevR = reverbSucceeded ? wetBufR : dryBufR
 
         let playingBacking = isPlayingBacking.load(ordering: .acquiring)
+        let loopingBacking = isLoopingBacking.load(ordering: .relaxed)
         let activeTrack: BackingTrackData? = playingBacking ? (backingLock.withLockIfAvailable { $0 } ?? nil) : nil
         let backingVol: Float = isBackingMuted.load(ordering: .relaxed)
             ? 0.0
@@ -403,6 +450,7 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
 
         let recordingNow = isRecording.load(ordering: .acquiring)
         let activeRing: StereoRingBuffer? = recordingNow ? (ringBufferLock.withLockIfAvailable { $0 } ?? nil) : nil
+        let pocketOn = vocalPocketEnabled.load(ordering: .relaxed)
 
         // Stage 3: Echo + Vocal Volume -> Capture Vocal Stem Separately -> Mix Backing for Headphones
         for i in 0..<frames {
@@ -424,12 +472,29 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
             var mixL = vocal.outL
             var mixR = vocal.outR
 
-            if let track = activeTrack, playhead < trackCount {
-                if backingVol > 0.0001 {
-                    mixL = Self.softCeiling(mixL + track.left[playhead] * backingVol)
-                    mixR = Self.softCeiling(mixR + track.right[playhead] * backingVol)
+            if let track = activeTrack, trackCount > 0 {
+                if loopingBacking && playhead >= trackCount {
+                    playhead = 0
                 }
-                playhead += 1
+                if playhead < trackCount {
+                    if backingVol > 0.0001 {
+                        let rawBL = track.left[playhead] * backingVol
+                        let rawBR = track.right[playhead] * backingVol
+                        let carved = pocketDucker.process(
+                            backingL: rawBL,
+                            backingR: rawBR,
+                            vocalL: vocal.outL,
+                            vocalR: vocal.outR,
+                            isEnabled: pocketOn
+                        )
+                        mixL = Self.softCeiling(mixL + carved.outL)
+                        mixR = Self.softCeiling(mixR + carved.outR)
+                    }
+                    playhead += 1
+                    if loopingBacking && playhead >= trackCount {
+                        playhead = 0
+                    }
+                }
             }
 
             if outIsNonInterleaved {
@@ -458,7 +523,7 @@ nonisolated private final class DirectHALSession: @unchecked Sendable {
 
         if activeTrack != nil {
             backingPlayhead.store(playhead, ordering: .relaxed)
-            if playhead >= trackCount {
+            if !loopingBacking && playhead >= trackCount {
                 isPlayingBacking.store(false, ordering: .releasing)
             }
         }
@@ -504,10 +569,14 @@ final class VocalMonitorEngine {
         static let echoAmount = "singlite.echoAmount"
         static let backingVolume = "singlite.backingVolume"
         static let autoAlignLatency = "singlite.autoAlignLatency"
+        static let vocalPocketEnabled = "singlite.vocalPocketEnabled"
+        static let countdownEnabled = "singlite.countdownEnabled"
         static let language = "singlite.language"
         static let bufferSize = "singlite.bufferSize"
         static let inputUID = "singlite.inputUID"
         static let outputUID = "singlite.outputUID"
+        static let spaceRangeV2Migrated = "singlite.spaceRangeV2Migrated"
+        static let studioPresetsV3Migrated = "singlite.studioPresetsV3Migrated"
     }
 
     var isMonitoring = false
@@ -520,7 +589,9 @@ final class VocalMonitorEngine {
             guard selectedInputUID != oldValue, !selectedInputUID.isEmpty else { return }
             UserDefaults.standard.set(selectedInputUID, forKey: DefaultsKey.inputUID)
             updateEstimatedLatency()
-            restartIfMonitoring()
+            if !isSuppressingAutoRestart {
+                restartIfMonitoring()
+            }
         }
     }
 
@@ -529,7 +600,9 @@ final class VocalMonitorEngine {
             guard selectedOutputUID != oldValue, !selectedOutputUID.isEmpty else { return }
             UserDefaults.standard.set(selectedOutputUID, forKey: DefaultsKey.outputUID)
             updateEstimatedLatency()
-            restartIfMonitoring()
+            if !isSuppressingAutoRestart {
+                restartIfMonitoring()
+            }
         }
     }
 
@@ -562,6 +635,18 @@ final class VocalMonitorEngine {
     var isLoadingBackingTrack = false
     var isPitchShifting = false
     var backingPitchSemitones: Int = 0
+    var trackKeyAnalysis: TrackKeyAnalysis?
+
+    // Smart Key Finder (Hum-to-Match + Instant 14s Chorus Loop Preview)
+    var isPreviewingChorus = false
+    var isSwitchingChorusKey = false
+    var chorusPreviewStartTime: TimeInterval = 0
+    var chorusPreviewDuration: TimeInterval = 14.0
+    var isListeningForKeyMatch = false
+    var keyMatchProgress: Double = 0.0
+    var liveDetectedNoteName: String?
+    var keyRecommendation: KeyRecommendation?
+    var keyMatchHintMessage: String?
     var backingVolume: Double = 0.85 {
         didSet {
             guard backingVolume != oldValue else { return }
@@ -601,6 +686,27 @@ final class VocalMonitorEngine {
         }
     }
 
+    var vocalPocketEnabled = true {
+        didSet {
+            guard vocalPocketEnabled != oldValue else { return }
+            UserDefaults.standard.set(vocalPocketEnabled, forKey: DefaultsKey.vocalPocketEnabled)
+            halSession?.vocalPocketEnabled.store(vocalPocketEnabled, ordering: .relaxed)
+            mixPlayer?.vocalPocketEnabled.store(vocalPocketEnabled, ordering: .relaxed)
+        }
+    }
+
+    var countdownEnabled = false {
+        didSet {
+            guard countdownEnabled != oldValue else { return }
+            UserDefaults.standard.set(countdownEnabled, forKey: DefaultsKey.countdownEnabled)
+            if !countdownEnabled {
+                cancelCountdown()
+            }
+        }
+    }
+
+    var recordingCountdown: Int? = nil
+
     // Shared 2-Track Timeline & Transport
     var timelineCurrentTime: TimeInterval = 0
     var isPlayingTimeline = false
@@ -609,11 +715,17 @@ final class VocalMonitorEngine {
     var recordingDuration: TimeInterval = 0
     var liveRecordingPeaks: [Float] = []
 
-    // Lightweight Non-Destructive / Apply Trim Editing + Undo Stack
+    // Lightweight Non-Destructive / Apply Trim Editing + Unified Undo Stack (Trim & Vocal Take Recovery)
     var isEditMode = false
     var trimStartTime: TimeInterval = 0
     var trimEndTime: TimeInterval = 0
     var canUndoTrim: Bool = false
+    var canUndoVocalTake: Bool = false
+    var hasUnexportedRecording: Bool = false
+
+    var canUndo: Bool {
+        canUndoTrim || canUndoVocalTake
+    }
 
     var effectiveTrimEndTime: TimeInterval {
         let total = timelineTotalDuration
@@ -672,39 +784,91 @@ final class VocalMonitorEngine {
         let vocal: RecordedVocalData?
         let trimStart: TimeInterval
         let trimEnd: TimeInterval
+        let wasUnexported: Bool
+    }
+
+    private enum UndoAction {
+        case trim(TrimSnapshot)
+        case vocal(previousVocal: RecordedVocalData?, wasUnexported: Bool)
     }
 
     @ObservationIgnored private var halSession: DirectHALSession?
     @ObservationIgnored private var activeAggregateID: AudioDeviceID?
+    @ObservationIgnored private var isSuppressingAutoRestart = false
+    @ObservationIgnored private var monitoringStartedOnNonSpeaker = false
     @ObservationIgnored private var originalBackingTrack: BackingTrackData?
     @ObservationIgnored private var loadedBackingTrack: BackingTrackData?
+    @ObservationIgnored private var fullTrackRenderedSemitones: Int = 0
+    @ObservationIgnored private var chorusSliceCache: [Int: BackingTrackData] = [:]
+    @ObservationIgnored private var chorusPreviewTask: Task<Void, Never>?
+    @ObservationIgnored private var keyMatchTask: Task<Void, Never>?
+    @ObservationIgnored private var capturedKeyMatchSamples: [Float] = []
+    @ObservationIgnored private var activePitchTapBuffer: MonoPitchRingBuffer?
     @ObservationIgnored private var backingSourceURL: URL?
     @ObservationIgnored private var pitchTask: Task<Void, Never>?
     @ObservationIgnored private var recordedVocalData: RecordedVocalData?
-    @ObservationIgnored private var trimUndoStack: [TrimSnapshot] = []
+    @ObservationIgnored private var undoHistory: [UndoAction] = []
     @ObservationIgnored private var isApplyingCustomPreset = false
     @ObservationIgnored private var activeStemRecorder: VocalStemRecorder?
     @ObservationIgnored private var mixPlayer: TwoTrackMixPlayer?
     @ObservationIgnored private var mixPollTask: Task<Void, Never>?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var restartTask: Task<Void, Never>?
+    @ObservationIgnored private var countdownTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var deviceListListenerBlock: AudioObjectPropertyListenerBlock?
+    @ObservationIgnored nonisolated(unsafe) private var defaultOutputListenerBlock: AudioObjectPropertyListenerBlock?
 
     init() {
         let defaults = UserDefaults.standard
-        let savedPreset = defaults.string(forKey: DefaultsKey.preset).flatMap(VocalPreset.init(rawValue:)) ?? .ktv
+        let rawPresetStr = defaults.string(forKey: DefaultsKey.preset)
+        let savedPreset = rawPresetStr.flatMap(VocalPreset.fromPersistedRawValue) ?? .modernPop
         let base = savedPreset.defaultSettings()
+
+        let needsSpaceMigration = !defaults.bool(forKey: DefaultsKey.spaceRangeV2Migrated)
+        let needsStudioV3 = !defaults.bool(forKey: DefaultsKey.studioPresetsV3Migrated)
 
         let savedVolume = defaults.object(forKey: DefaultsKey.outputVolume) as? Double ?? base.outputVolume
         let savedGain = defaults.object(forKey: DefaultsKey.gainDB) as? Double ?? base.gainDB
-        let savedNR = defaults.object(forKey: DefaultsKey.noiseReduction) as? Double ?? base.noiseReduction
-        let savedComp = defaults.object(forKey: DefaultsKey.compressorAmount) as? Double ?? base.compressorAmount
-        let savedDeEss = defaults.object(forKey: DefaultsKey.deEssAmount) as? Double ?? base.deEssAmount
-        let savedReverb = defaults.object(forKey: DefaultsKey.reverbAmount) as? Double ?? base.reverbAmount
-        let savedEcho = defaults.object(forKey: DefaultsKey.echoAmount) as? Double ?? base.echoAmount
+
+        var savedNR = defaults.object(forKey: DefaultsKey.noiseReduction) as? Double ?? base.noiseReduction
+        var savedComp = defaults.object(forKey: DefaultsKey.compressorAmount) as? Double ?? base.compressorAmount
+        var savedDeEss = defaults.object(forKey: DefaultsKey.deEssAmount) as? Double ?? base.deEssAmount
+        var savedReverb = defaults.object(forKey: DefaultsKey.reverbAmount) as? Double ?? base.reverbAmount
+        var savedEcho = defaults.object(forKey: DefaultsKey.echoAmount) as? Double ?? base.echoAmount
+
+        if needsSpaceMigration {
+            if defaults.object(forKey: DefaultsKey.reverbAmount) != nil {
+                savedReverb = Self.migrateLegacyReverbSlider(savedReverb)
+            }
+            if defaults.object(forKey: DefaultsKey.echoAmount) != nil {
+                savedEcho = Self.migrateLegacyEchoSlider(savedEcho)
+            }
+            defaults.set(true, forKey: DefaultsKey.spaceRangeV2Migrated)
+        }
+
+        // If upgrading from the too-dry proVocal or legacy KTV/Ballad presets, load the fresh calibrated studio balance
+        if needsStudioV3 {
+            if rawPresetStr == nil || rawPresetStr == "proVocal" || rawPresetStr == "ktv" || rawPresetStr == "ballad" {
+                let fresh = VocalPreset.modernPop.defaultSettings(preservingGainDB: savedGain, outputVolume: savedVolume)
+                savedNR = fresh.noiseReduction
+                savedComp = fresh.compressorAmount
+                savedDeEss = fresh.deEssAmount
+                savedReverb = fresh.reverbAmount
+                savedEcho = fresh.echoAmount
+                defaults.set(VocalPreset.modernPop.rawValue, forKey: DefaultsKey.preset)
+                defaults.set(savedNR, forKey: DefaultsKey.noiseReduction)
+                defaults.set(savedComp, forKey: DefaultsKey.compressorAmount)
+                defaults.set(savedDeEss, forKey: DefaultsKey.deEssAmount)
+                defaults.set(savedReverb, forKey: DefaultsKey.reverbAmount)
+                defaults.set(savedEcho, forKey: DefaultsKey.echoAmount)
+            }
+            defaults.set(true, forKey: DefaultsKey.studioPresetsV3Migrated)
+        }
 
         self.settings = VocalSettings(
-            preset: savedPreset,
+            preset: needsStudioV3 && (rawPresetStr == nil || rawPresetStr == "proVocal" || rawPresetStr == "ktv" || rawPresetStr == "ballad")
+                ? .modernPop
+                : savedPreset,
             outputVolume: savedVolume,
             gainDB: savedGain,
             noiseReduction: savedNR,
@@ -716,19 +880,44 @@ final class VocalMonitorEngine {
 
         self.backingVolume = defaults.object(forKey: DefaultsKey.backingVolume) as? Double ?? 0.85
         self.autoAlignLatency = defaults.object(forKey: DefaultsKey.autoAlignLatency) as? Bool ?? true
+        self.vocalPocketEnabled = defaults.object(forKey: DefaultsKey.vocalPocketEnabled) as? Bool ?? true
+        self.countdownEnabled = defaults.object(forKey: DefaultsKey.countdownEnabled) as? Bool ?? false
         self.language = defaults.string(forKey: DefaultsKey.language).flatMap(AppLanguage.init(rawValue:)) ?? .system
 
         let savedBufferRaw = defaults.integer(forKey: DefaultsKey.bufferSize)
         self.bufferSize = BufferSizeOption(rawValue: savedBufferRaw) ?? .frames32
 
         if let data = defaults.data(forKey: DefaultsKey.customPresets),
-           let decoded = try? JSONDecoder().decode([CustomVocalPreset].self, from: data) {
+           var decoded = try? JSONDecoder().decode([CustomVocalPreset].self, from: data) {
+            if needsSpaceMigration {
+                for i in decoded.indices {
+                    decoded[i].settings.reverbAmount = Self.migrateLegacyReverbSlider(decoded[i].settings.reverbAmount)
+                    decoded[i].settings.echoAmount = Self.migrateLegacyEchoSlider(decoded[i].settings.echoAmount)
+                }
+            }
             self.customPresets = decoded
+            if needsSpaceMigration {
+                persistCustomPresets()
+            }
         }
 
         refreshPermissionStatus()
         refreshDevices(initialLoad: true)
         registerHardwareDeviceListener()
+    }
+
+    /// Maps legacy 0..42% MatrixReverb slider position to equivalent acoustic wet level on the finer 0..18% curve.
+    private static func migrateLegacyReverbSlider(_ oldVal: Double) -> Double {
+        guard oldVal > 0.005 else { return 0.0 }
+        let oldWet = min(oldVal * 42.0, Double(VocalSettings.maxReverbWetDry))
+        return min(max(pow(oldWet / Double(VocalSettings.maxReverbWetDry), 1.0 / 1.18), 0.0), 1.0)
+    }
+
+    /// Maps legacy 0..0.20 echo slider position to equivalent acoustic wet level on the finer 0..0.075 curve.
+    private static func migrateLegacyEchoSlider(_ oldVal: Double) -> Double {
+        guard oldVal > 0.005 else { return 0.0 }
+        let oldWet = min(oldVal * 0.20, Double(VocalSettings.maxEchoWetGain))
+        return min(max(pow(oldWet / Double(VocalSettings.maxEchoWetGain), 1.0 / 1.15), 0.0), 1.0)
     }
 
     deinit {
@@ -743,6 +932,19 @@ final class VocalMonitorEngine {
                 &address,
                 DispatchQueue.main,
                 block
+            )
+        }
+        if let outBlock = defaultOutputListenerBlock {
+            var outAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &outAddr,
+                DispatchQueue.main,
+                outBlock
             )
         }
         mixPlayer?.stop()
@@ -800,6 +1002,7 @@ final class VocalMonitorEngine {
 
     func importBackingTrack(from url: URL) async {
         errorMessage = nil
+        endKeyFinderSession(syncFullTrack: false)
         stopMixPlayback()
         isLoadingBackingTrack = true
         defer { isLoadingBackingTrack = false }
@@ -810,10 +1013,19 @@ final class VocalMonitorEngine {
             backingSourceURL = url
             originalBackingTrack = decoded
             loadedBackingTrack = decoded
+            fullTrackRenderedSemitones = 0
+            chorusSliceCache.removeAll()
+            trackKeyAnalysis = decoded.keyAnalysis
+            chorusPreviewStartTime = decoded.keyAnalysis?.chorusStartTime ?? 0
+            chorusPreviewDuration = decoded.keyAnalysis?.chorusDuration ?? min(14.0, decoded.duration)
+            keyRecommendation = nil
+            keyMatchHintMessage = nil
+            liveDetectedNoteName = nil
             backingTrackName = decoded.name
             backingDuration = decoded.duration
             backingPeaks = decoded.waveformPeaks
             backingPitchSemitones = 0
+            syncActiveMusicalKeyToHAL()
             timelineCurrentTime = 0
             trimStartTime = 0
             trimEndTime = decoded.duration
@@ -833,14 +1045,20 @@ final class VocalMonitorEngine {
 
     func setBackingPitchSemitones(_ semitones: Int) {
         let clamped = min(max(semitones, -6), 6)
-        guard clamped != backingPitchSemitones else { return }
+        if isPreviewingChorus {
+            selectKeyInFinder(clamped)
+            return
+        }
+        guard clamped != backingPitchSemitones || fullTrackRenderedSemitones != clamped else { return }
         backingPitchSemitones = clamped
+        syncActiveMusicalKeyToHAL()
 
         guard let original = originalBackingTrack else { return }
         pitchTask?.cancel()
 
         if clamped == 0 {
             isPitchShifting = false
+            fullTrackRenderedSemitones = 0
             applyActiveBackingTrack(original)
             return
         }
@@ -851,10 +1069,252 @@ final class VocalMonitorEngine {
             do {
                 let shifted = try await BackingTrackData.pitchShifted(from: original, semitones: clamped)
                 guard !Task.isCancelled else { return }
+                fullTrackRenderedSemitones = clamped
                 applyActiveBackingTrack(shifted)
+            } catch is CancellationError {
+                return
             } catch {
                 guard !Task.isCancelled else { return }
                 errorMessage = "伴奏升降调失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: - Smart Key Finder (5s A-Cappella Hum Match + Instant 14s Chorus Loop)
+
+    func selectKeyInFinder(_ semitones: Int) {
+        let clamped = min(max(semitones, -6), 6)
+        backingPitchSemitones = clamped
+        syncActiveMusicalKeyToHAL()
+
+        if isPreviewingChorus {
+            chorusPreviewTask?.cancel()
+            chorusPreviewTask = Task {
+                await playOrSwapChorusSlice(semitones: clamped)
+            }
+        } else {
+            setBackingPitchSemitones(clamped)
+        }
+    }
+
+    func toggleChorusPreview() {
+        if isPreviewingChorus {
+            stopChorusPreview(syncFullTrack: true)
+        } else {
+            startChorusPreview()
+        }
+    }
+
+    func useCurrentPlayheadAsChorusWindow() {
+        guard let orig = originalBackingTrack else { return }
+        let dur = min(14.0, orig.duration)
+        let start = min(max(timelineCurrentTime, 0), max(orig.duration - dur, 0))
+        chorusPreviewStartTime = start
+        chorusPreviewDuration = dur
+        chorusSliceCache.removeAll()
+        if isPreviewingChorus {
+            chorusPreviewTask?.cancel()
+            chorusPreviewTask = Task {
+                await playOrSwapChorusSlice(semitones: backingPitchSemitones, resetOffset: true)
+            }
+        }
+    }
+
+    func startChorusPreview() {
+        guard originalBackingTrack != nil, !isRecording else { return }
+        cancelHumKeyMatching()
+        stopMixPlayback()
+
+        chorusPreviewTask?.cancel()
+        chorusPreviewTask = Task {
+            if !isMonitoring {
+                await startMonitoring()
+                guard !Task.isCancelled, isMonitoring else { return }
+            }
+            isPreviewingChorus = true
+            await playOrSwapChorusSlice(semitones: backingPitchSemitones, resetOffset: true)
+        }
+    }
+
+    private func playOrSwapChorusSlice(semitones: Int, resetOffset: Bool = false) async {
+        guard let orig = originalBackingTrack, let session = halSession else { return }
+        let slice: BackingTrackData
+        if let cached = chorusSliceCache[semitones] {
+            slice = cached
+        } else {
+            isSwitchingChorusKey = true
+            let baseSlice = chorusSliceCache[0] ?? orig.slice(fromTime: chorusPreviewStartTime, duration: chorusPreviewDuration)
+            chorusSliceCache[0] = baseSlice
+            if semitones == 0 {
+                slice = baseSlice
+            } else if let shifted = try? await BackingTrackData.pitchShifted(from: baseSlice, semitones: semitones) {
+                guard !Task.isCancelled else {
+                    isSwitchingChorusKey = false
+                    return
+                }
+                chorusSliceCache[semitones] = shifted
+                slice = shifted
+            } else {
+                isSwitchingChorusKey = false
+                return
+            }
+            isSwitchingChorusKey = false
+        }
+
+        guard !Task.isCancelled, isPreviewingChorus else { return }
+        if resetOffset {
+            session.backingPlayhead.store(0, ordering: .relaxed)
+        }
+        session.swapLoopingChorusSlice(slice, startPlaying: true)
+    }
+
+    func stopChorusPreview(syncFullTrack: Bool) {
+        chorusPreviewTask?.cancel()
+        chorusPreviewTask = nil
+        isSwitchingChorusKey = false
+
+        if isPreviewingChorus {
+            isPreviewingChorus = false
+            if let session = halSession {
+                session.isPlayingBacking.store(false, ordering: .releasing)
+                session.isLoopingBacking.store(false, ordering: .relaxed)
+                if let track = loadedBackingTrack {
+                    let restoreFrame = min(Int(chorusPreviewStartTime * track.sampleRate), max(track.frameCount - 1, 0))
+                    session.setBackingTrack(track, playhead: restoreFrame)
+                    timelineCurrentTime = chorusPreviewStartTime
+                }
+            }
+            isPlayingTimeline = false
+        }
+
+        if syncFullTrack && fullTrackRenderedSemitones != backingPitchSemitones {
+            setBackingPitchSemitones(backingPitchSemitones)
+        }
+    }
+
+    func startHumKeyMatching() {
+        guard let analysis = trackKeyAnalysis, !isRecording else { return }
+        stopChorusPreview(syncFullTrack: false)
+        stopMixPlayback()
+        halSession?.isPlayingBacking.store(false, ordering: .releasing)
+        isPlayingTimeline = false
+
+        keyMatchTask?.cancel()
+        keyMatchTask = Task {
+            if !isMonitoring {
+                await startMonitoring()
+                guard !Task.isCancelled, isMonitoring else { return }
+            }
+            guard let session = halSession else { return }
+
+            let tapBuf = MonoPitchRingBuffer()
+            activePitchTapBuffer = tapBuf
+            capturedKeyMatchSamples.removeAll(keepingCapacity: true)
+            capturedKeyMatchSamples.reserveCapacity(Int(session.sampleRate * 6))
+
+            keyMatchHintMessage = nil
+            liveDetectedNoteName = nil
+            keyMatchProgress = 0.0
+            isListeningForKeyMatch = true
+            session.setPitchTapBuffer(tapBuf)
+
+            let totalTicks = 56 // ~5.0 seconds @ 90 ms
+            for tick in 1...totalTicks {
+                try? await Task.sleep(for: .milliseconds(90))
+                guard !Task.isCancelled, isListeningForKeyMatch else {
+                    session.setPitchTapBuffer(nil)
+                    activePitchTapBuffer = nil
+                    return
+                }
+
+                let chunk = tapBuf.drainAvailable()
+                if !chunk.isEmpty {
+                    capturedKeyMatchSamples.append(contentsOf: chunk)
+                }
+                keyMatchProgress = min(Double(tick) / Double(totalTicks), 1.0)
+
+                let tailCount = min(capturedKeyMatchSamples.count, 4096)
+                if tailCount >= 2048 {
+                    let tail = Array(capturedKeyMatchSamples.suffix(tailCount))
+                    if let live = KeyFinderDSP.detectLivePitch(samples: tail, sampleRate: session.sampleRate) {
+                        liveDetectedNoteName = live.noteName
+                    }
+                }
+            }
+
+            finalizeHumKeyMatching(analysis: analysis, sampleRate: session.sampleRate)
+        }
+    }
+
+    func finishHumKeyMatchingEarly() {
+        guard isListeningForKeyMatch,
+              let analysis = trackKeyAnalysis,
+              let session = halSession else { return }
+        keyMatchTask?.cancel()
+        keyMatchTask = nil
+        if let tapBuf = activePitchTapBuffer {
+            let chunk = tapBuf.drainAvailable()
+            if !chunk.isEmpty {
+                capturedKeyMatchSamples.append(contentsOf: chunk)
+            }
+        }
+        finalizeHumKeyMatching(analysis: analysis, sampleRate: session.sampleRate)
+    }
+
+    private func finalizeHumKeyMatching(analysis: TrackKeyAnalysis, sampleRate: Double) {
+        halSession?.setPitchTapBuffer(nil)
+        activePitchTapBuffer = nil
+        isListeningForKeyMatch = false
+        keyMatchProgress = 1.0
+
+        if let rec = KeyFinderDSP.recommendKeyShift(
+            vocalSamples: capturedKeyMatchSamples,
+            sampleRate: sampleRate,
+            trackAnalysis: analysis
+        ) {
+            keyRecommendation = rec
+            keyMatchHintMessage = nil
+            setBackingPitchSemitones(rec.recommendedSemitones)
+        } else {
+            keyMatchHintMessage = language.t(
+                "没捕捉到足够的旋律音高，请离麦近一点、连贯清唱两句副歌试试",
+                "Not enough clear melody notes — try singing 2 lines of the chorus a little louder"
+            )
+        }
+        capturedKeyMatchSamples.removeAll(keepingCapacity: false)
+    }
+
+    func cancelHumKeyMatching() {
+        keyMatchTask?.cancel()
+        keyMatchTask = nil
+        halSession?.setPitchTapBuffer(nil)
+        activePitchTapBuffer = nil
+        isListeningForKeyMatch = false
+        keyMatchProgress = 0.0
+        liveDetectedNoteName = nil
+        capturedKeyMatchSamples.removeAll(keepingCapacity: false)
+    }
+
+    func endKeyFinderSession(syncFullTrack: Bool = true) {
+        cancelHumKeyMatching()
+        stopChorusPreview(syncFullTrack: syncFullTrack)
+    }
+
+    private func ensureFullBackingTrackPitchSynced() async {
+        endKeyFinderSession(syncFullTrack: false)
+        guard let orig = originalBackingTrack,
+              fullTrackRenderedSemitones != backingPitchSemitones else { return }
+        pitchTask?.cancel()
+        let target = backingPitchSemitones
+        if target == 0 {
+            fullTrackRenderedSemitones = 0
+            applyActiveBackingTrack(orig)
+        } else {
+            isPitchShifting = true
+            defer { isPitchShifting = false }
+            if let shifted = try? await BackingTrackData.pitchShifted(from: orig, semitones: target) {
+                fullTrackRenderedSemitones = target
+                applyActiveBackingTrack(shifted)
             }
         }
     }
@@ -884,16 +1344,24 @@ final class VocalMonitorEngine {
     }
 
     func clearBackingTrack() {
+        endKeyFinderSession(syncFullTrack: false)
         pitchTask?.cancel()
         stopMixPlayback()
         halSession?.setBackingTrack(nil, playhead: 0)
         originalBackingTrack = nil
         loadedBackingTrack = nil
+        fullTrackRenderedSemitones = 0
+        chorusSliceCache.removeAll()
+        trackKeyAnalysis = nil
+        keyRecommendation = nil
+        keyMatchHintMessage = nil
+        liveDetectedNoteName = nil
         backingSourceURL = nil
         backingTrackName = nil
         backingDuration = 0
         backingPeaks = []
         backingPitchSemitones = 0
+        syncActiveMusicalKeyToHAL()
         isPitchShifting = false
         if recordedVocalData == nil {
             timelineCurrentTime = 0
@@ -905,7 +1373,11 @@ final class VocalMonitorEngine {
 
     func clearRecordedVocal() {
         stopMixPlayback()
+        if let existing = recordedVocalData {
+            pushUndoAction(.vocal(previousVocal: existing, wasUnexported: hasUnexportedRecording))
+        }
         recordedVocalData = nil
+        hasUnexportedRecording = false
         syncRecordedVocalMetadata()
         lastExportedURL = nil
         if loadedBackingTrack == nil {
@@ -913,6 +1385,36 @@ final class VocalMonitorEngine {
             trimStartTime = 0
             trimEndTime = 0
             isEditMode = false
+        }
+    }
+
+    private func pushUndoAction(_ action: UndoAction) {
+        undoHistory.append(action)
+        if undoHistory.count > 8 {
+            undoHistory.removeFirst()
+        }
+        refreshUndoFlags()
+    }
+
+    private func refreshUndoFlags() {
+        canUndoTrim = undoHistory.contains {
+            if case .trim = $0 { return true }
+            return false
+        }
+        canUndoVocalTake = undoHistory.contains {
+            if case .vocal = $0 { return true }
+            return false
+        }
+    }
+
+    private func syncActiveMusicalKeyToHAL() {
+        guard let session = halSession else { return }
+        if let baseKey = trackKeyAnalysis?.detectedKey {
+            let shifted = baseKey.transposed(by: backingPitchSemitones)
+            let code = shifted.rootPitchClass + (shifted.isMinor ? 12 : 0)
+            session.musicalKeyCode.store(code, ordering: .relaxed)
+        } else {
+            session.musicalKeyCode.store(-1, ordering: .relaxed)
         }
     }
 
@@ -964,6 +1466,7 @@ final class VocalMonitorEngine {
     /// saving an undo snapshot so `⌘Z` can restore immediately.
     func applyTrimToTracks() {
         guard hasActiveTrim, !isRecording else { return }
+        endKeyFinderSession(syncFullTrack: false)
         stopMixPlayback()
 
         let sr = recordedVocalData?.sampleRate ?? loadedBackingTrack?.sampleRate ?? currentTargetSampleRate()
@@ -976,16 +1479,19 @@ final class VocalMonitorEngine {
             loadedBacking: loadedBackingTrack,
             vocal: recordedVocalData,
             trimStart: trimStartTime,
-            trimEnd: effectiveTrimEndTime
+            trimEnd: effectiveTrimEndTime,
+            wasUnexported: hasUnexportedRecording
         )
-        trimUndoStack.append(snapshot)
-        if trimUndoStack.count > 5 {
-            trimUndoStack.removeFirst()
-        }
-        canUndoTrim = !trimUndoStack.isEmpty
+        pushUndoAction(.trim(snapshot))
 
         if let orig = originalBackingTrack {
-            originalBackingTrack = orig.trimmed(fromFrame: startFrame, toFrame: endFrame)
+            let trimmedOrig = orig.trimmed(fromFrame: startFrame, toFrame: endFrame)
+            originalBackingTrack = trimmedOrig
+            trackKeyAnalysis = trimmedOrig.keyAnalysis
+            syncActiveMusicalKeyToHAL()
+            chorusSliceCache.removeAll()
+            chorusPreviewStartTime = trimmedOrig.keyAnalysis?.chorusStartTime ?? 0
+            chorusPreviewDuration = trimmedOrig.keyAnalysis?.chorusDuration ?? min(14.0, trimmedOrig.duration)
         }
         if let loaded = loadedBackingTrack {
             let trimmedLoaded = loaded.trimmed(fromFrame: startFrame, toFrame: endFrame)
@@ -1008,12 +1514,50 @@ final class VocalMonitorEngine {
         lastExportedURL = nil
     }
 
+    func performUndo() {
+        guard !isRecording, let action = undoHistory.popLast() else { return }
+        refreshUndoFlags()
+        switch action {
+        case .trim(let snapshot):
+            restoreTrimSnapshot(snapshot)
+        case .vocal(let previousVocal, let wasUnexported):
+            stopMixPlayback()
+            recordedVocalData = previousVocal
+            hasUnexportedRecording = wasUnexported
+            syncRecordedVocalMetadata()
+            lastExportedURL = nil
+            if let restored = previousVocal {
+                timelineCurrentTime = restored.startTime
+                if isMonitoring {
+                    stopMonitoring()
+                }
+            }
+        }
+    }
+
     func undoTrim() {
-        guard !isRecording, let snapshot = trimUndoStack.popLast() else { return }
+        guard !isRecording,
+              let idx = undoHistory.lastIndex(where: {
+                  if case .trim = $0 { return true }
+                  return false
+              }) else { return }
+        let action = undoHistory.remove(at: idx)
+        refreshUndoFlags()
+        if case .trim(let snapshot) = action {
+            restoreTrimSnapshot(snapshot)
+        }
+    }
+
+    private func restoreTrimSnapshot(_ snapshot: TrimSnapshot) {
+        endKeyFinderSession(syncFullTrack: false)
         stopMixPlayback()
-        canUndoTrim = !trimUndoStack.isEmpty
 
         originalBackingTrack = snapshot.originalBacking
+        trackKeyAnalysis = snapshot.originalBacking?.keyAnalysis
+        syncActiveMusicalKeyToHAL()
+        chorusSliceCache.removeAll()
+        chorusPreviewStartTime = trackKeyAnalysis?.chorusStartTime ?? 0
+        chorusPreviewDuration = trackKeyAnalysis?.chorusDuration ?? min(14.0, snapshot.originalBacking?.duration ?? 14.0)
         loadedBackingTrack = snapshot.loadedBacking
         if let loaded = snapshot.loadedBacking {
             backingDuration = loaded.duration
@@ -1023,6 +1567,7 @@ final class VocalMonitorEngine {
             }
         }
         recordedVocalData = snapshot.vocal
+        hasUnexportedRecording = snapshot.wasUnexported
         syncRecordedVocalMetadata()
 
         trimStartTime = snapshot.trimStart
@@ -1045,6 +1590,8 @@ final class VocalMonitorEngine {
 
     func playTimeline() async {
         guard !isRecording else { return }
+        cancelCountdown()
+        await ensureFullBackingTrackPitchSynced()
         errorMessage = nil
 
         // Crystal-clear Sing vs Review logic:
@@ -1068,6 +1615,7 @@ final class VocalMonitorEngine {
             player.isBackingMuted.store(isBackingMuted, ordering: .relaxed)
             player.isVocalMuted.store(isVocalMuted, ordering: .relaxed)
             player.autoAlignLatency.store(autoAlignLatency, ordering: .relaxed)
+            player.vocalPocketEnabled.store(vocalPocketEnabled, ordering: .relaxed)
 
             let rangeStart = hasActiveTrim ? trimStartTime : 0
             let rangeEnd = hasActiveTrim ? effectiveTrimEndTime : timelineTotalDuration
@@ -1100,12 +1648,19 @@ final class VocalMonitorEngine {
     }
 
     func pauseTimelinePlayback() {
+        if isPreviewingChorus {
+            stopChorusPreview(syncFullTrack: true)
+            return
+        }
         stopMixPlayback()
         halSession?.isPlayingBacking.store(false, ordering: .releasing)
         isPlayingTimeline = false
     }
 
     func seekTimeline(to seconds: TimeInterval) {
+        if isPreviewingChorus {
+            stopChorusPreview(syncFullTrack: true)
+        }
         let clamped = min(max(seconds, 0), timelineTotalDuration)
         timelineCurrentTime = clamped
 
@@ -1121,11 +1676,23 @@ final class VocalMonitorEngine {
 
     // MARK: - 贴唱 Recording (Captures Clean Vocal Stem!)
 
+    func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        recordingCountdown = nil
+    }
+
     func toggleRecording() {
+        if recordingCountdown != nil {
+            cancelCountdown()
+            return
+        }
         if isRecording {
             Task {
                 await stopRecording()
             }
+        } else if countdownEnabled {
+            startRecordingWithCountdown()
         } else {
             Task {
                 await startRecording()
@@ -1133,8 +1700,45 @@ final class VocalMonitorEngine {
         }
     }
 
+    private func startRecordingWithCountdown() {
+        cancelCountdown()
+        endKeyFinderSession(syncFullTrack: true)
+        errorMessage = nil
+        stopMixPlayback()
+        halSession?.isPlayingBacking.store(false, ordering: .releasing)
+        isPlayingTimeline = false
+
+        countdownTask = Task {
+            if !isMonitoring {
+                await startMonitoring()
+                guard !Task.isCancelled, isMonitoring else {
+                    recordingCountdown = nil
+                    return
+                }
+            }
+
+            for sec in [3, 2, 1] {
+                guard !Task.isCancelled else {
+                    recordingCountdown = nil
+                    return
+                }
+                recordingCountdown = sec
+                try? await Task.sleep(for: .seconds(1))
+            }
+
+            guard !Task.isCancelled else {
+                recordingCountdown = nil
+                return
+            }
+            recordingCountdown = nil
+            countdownTask = nil
+            await startRecording()
+        }
+    }
+
     func startRecording() async {
         errorMessage = nil
+        await ensureFullBackingTrackPitchSynced()
         stopMixPlayback()
 
         if !isMonitoring {
@@ -1191,7 +1795,11 @@ final class VocalMonitorEngine {
         if let recorder = activeStemRecorder {
             activeStemRecorder = nil
             let stem = await recorder.finish()
+            if recordedVocalData != nil {
+                pushUndoAction(.vocal(previousVocal: recordedVocalData, wasUnexported: hasUnexportedRecording))
+            }
             recordedVocalData = stem
+            hasUnexportedRecording = (stem.duration >= 0.4)
             syncRecordedVocalMetadata()
             recordedVocalVolume = 1.0
             isVocalMuted = false
@@ -1244,6 +1852,7 @@ final class VocalMonitorEngine {
                 isBackingMuted: isBackingMuted,
                 isVocalMuted: isVocalMuted,
                 autoAlignLatency: autoAlignLatency,
+                vocalPocketEnabled: vocalPocketEnabled,
                 rangeStartFrame: startF,
                 rangeEndFrame: endF,
                 format: format,
@@ -1253,6 +1862,7 @@ final class VocalMonitorEngine {
                 to: destinationURL
             )
             lastExportedURL = exported
+            hasUnexportedRecording = false
             Self.logger.info("Exported \(format.rawValue) (\(content.rawValue)) to \(exported.lastPathComponent, privacy: .public)")
         } catch {
             errorMessage = "导出失败：\(error.localizedDescription)"
@@ -1350,6 +1960,7 @@ final class VocalMonitorEngine {
 
         do {
             try await buildAndStartHAL(inputDevice: inputDevice, outputDevice: outputDevice)
+            monitoringStartedOnNonSpeaker = !outputDevice.isBuiltInSpeaker
             isMonitoring = true
             startMeterLoop()
             Self.logger.info("Direct HAL + MatrixReverb monitoring started: \(inputDevice.name, privacy: .public) -> \(outputDevice.name, privacy: .public)")
@@ -1361,6 +1972,8 @@ final class VocalMonitorEngine {
     }
 
     func stopMonitoring() {
+        cancelCountdown()
+        endKeyFinderSession(syncFullTrack: true)
         restartTask?.cancel()
         if isRecording {
             Task {
@@ -1379,7 +1992,8 @@ final class VocalMonitorEngine {
     }
 
     func resetToDefaults() {
-        settings = VocalPreset.ktv.defaultSettings()
+        activeCustomPresetID = nil
+        settings = settings.preset.defaultSettings()
     }
 
     // MARK: - Private Helpers
@@ -1502,6 +2116,13 @@ final class VocalMonitorEngine {
         session.update(settings: settings)
         session.setBackingVolume(backingVolume)
         session.setBackingMuted(isBackingMuted)
+        session.vocalPocketEnabled.store(vocalPocketEnabled, ordering: .relaxed)
+        if let baseKey = trackKeyAnalysis?.detectedKey {
+            let shifted = baseKey.transposed(by: backingPitchSemitones)
+            session.musicalKeyCode.store(shifted.rootPitchClass + (shifted.isMinor ? 12 : 0), ordering: .relaxed)
+        } else {
+            session.musicalKeyCode.store(-1, ordering: .relaxed)
+        }
         if let track = loadedBackingTrack {
             let frame = min(Int(timelineCurrentTime * track.sampleRate), max(track.frameCount - 1, 0))
             session.setBackingTrack(track, playhead: frame)
@@ -1582,7 +2203,18 @@ final class VocalMonitorEngine {
                 let rawGR = session.readGainReductionDB()
                 self.gainReductionDB = self.gainReductionDB * 0.55 + rawGR * 0.45
 
-                if let track = self.loadedBackingTrack {
+                if self.isPreviewingChorus {
+                    let sr = self.originalBackingTrack?.sampleRate ?? session.sampleRate
+                    let playhead = session.backingPlayhead.load(ordering: .relaxed)
+                    self.timelineCurrentTime = min(
+                        self.chorusPreviewStartTime + Double(playhead) / sr,
+                        self.timelineTotalDuration
+                    )
+                    let stillPlaying = session.isPlayingBacking.load(ordering: .acquiring)
+                    if self.isPlayingTimeline != stillPlaying {
+                        self.isPlayingTimeline = stillPlaying
+                    }
+                } else if let track = self.loadedBackingTrack {
                     let playhead = session.backingPlayhead.load(ordering: .relaxed)
                     self.timelineCurrentTime = min(Double(playhead) / track.sampleRate, self.timelineTotalDuration)
                     let stillPlaying = session.isPlayingBacking.load(ordering: .acquiring)
@@ -1614,8 +2246,42 @@ final class VocalMonitorEngine {
         }
     }
 
+    private func handleHardwareRouteChange() {
+        let oldIn = selectedInputUID
+        let oldOut = selectedOutputUID
+        let wasProtectedHeadphoneSession = isMonitoring && monitoringStartedOnNonSpeaker
+
+        isSuppressingAutoRestart = true
+        refreshDevices(initialLoad: false)
+        isSuppressingAutoRestart = false
+
+        guard isMonitoring else { return }
+
+        // Anti-feedback protection: if wired headphones unplug and macOS falls back to built-in speakers,
+        // immediately stop live monitoring before a howling speaker feedback loop can occur!
+        if wasProtectedHeadphoneSession, selectedOutputDevice?.isBuiltInSpeaker == true {
+            Task { @MainActor in
+                if self.isRecording {
+                    await self.stopRecording()
+                } else {
+                    self.stopMonitoring()
+                }
+                self.errorMessage = self.language.t(
+                    "检测到耳机已断开，已自动暂停实时监听以防扬声器啸叫",
+                    "Headphones disconnected — live monitoring paused automatically to prevent speaker feedback"
+                )
+            }
+            return
+        }
+
+        if selectedInputUID != oldIn || selectedOutputUID != oldOut {
+            monitoringStartedOnNonSpeaker = !(selectedOutputDevice?.isBuiltInSpeaker ?? true)
+            restartIfMonitoring()
+        }
+    }
+
     private func registerHardwareDeviceListener() {
-        var address = AudioObjectPropertyAddress(
+        var devicesAddr = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
@@ -1623,22 +2289,35 @@ final class VocalMonitorEngine {
 
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                let oldIn = self.selectedInputUID
-                let oldOut = self.selectedOutputUID
-                self.refreshDevices(initialLoad: false)
-                if self.isMonitoring && (self.selectedInputUID != oldIn || self.selectedOutputUID != oldOut) {
-                    self.restartIfMonitoring()
-                }
+                self?.handleHardwareRouteChange()
             }
         }
         deviceListListenerBlock = block
 
         AudioObjectAddPropertyListenerBlock(
             AudioObjectID(kAudioObjectSystemObject),
-            &address,
+            &devicesAddr,
             DispatchQueue.main,
             block
+        )
+
+        var defaultOutAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let defaultOutBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.handleHardwareRouteChange()
+            }
+        }
+        defaultOutputListenerBlock = defaultOutBlock
+
+        AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &defaultOutAddr,
+            DispatchQueue.main,
+            defaultOutBlock
         )
     }
 }

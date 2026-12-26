@@ -11,8 +11,29 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "CRubberBand",
+            path: "Sources/CRubberBand",
+            exclude: [
+                "vendor"
+            ],
+            publicHeadersPath: "include",
+            cxxSettings: [
+                .headerSearchPath("vendor"),
+                .headerSearchPath("vendor/rubberband"),
+                .headerSearchPath("vendor/src"),
+                .unsafeFlags(["-O3", "-DNDEBUG"])
+            ],
+            linkerSettings: [
+                .linkedFramework("Accelerate")
+            ]
+        ),
+        .target(
             name: "SingLiteCore",
-            path: "Sources/SingLiteCore"
+            dependencies: ["CRubberBand"],
+            path: "Sources/SingLiteCore",
+            linkerSettings: [
+                .linkedFramework("Accelerate")
+            ]
         ),
         .executableTarget(
             name: "SingLite",
@@ -33,5 +54,6 @@ let package = Package(
             dependencies: ["SingLiteCore"],
             path: "Tests/SingLiteCoreTests"
         )
-    ]
+    ],
+    cxxLanguageStandard: .cxx17
 )

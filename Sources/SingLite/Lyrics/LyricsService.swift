@@ -52,14 +52,44 @@ final class LyricsController {
     var autoScrollEnabled = true
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var lastAutoMatchedTrackName: String?
 
-    func searchForBackingTrack(named filename: String) {
+    /// Silently matches and loads the best duration-aligned synced lyrics in the background when a backing track is imported.
+    func autoMatchForBackingTrack(named filename: String, duration: TimeInterval) {
+        guard filename != lastAutoMatchedTrackName else { return }
+        lastAutoMatchedTrackName = filename
+
+        let parsed = LRCParser.splitArtistAndTitle(from: filename)
+        let cleaned = LRCParser.cleanTrackQuery(from: filename)
+        guard !cleaned.isEmpty else { return }
+        searchQuery = cleaned
+
+        searchTask?.cancel()
+        searchTask = Task {
+            await performSearch(
+                query: cleaned,
+                parsedArtist: parsed.artist,
+                parsedTitle: parsed.title,
+                targetDuration: duration > 1 ? duration : nil,
+                autoSelectSilent: true
+            )
+        }
+    }
+
+    func searchForBackingTrack(named filename: String, duration: TimeInterval? = nil) {
+        lastAutoMatchedTrackName = filename
         let parsed = LRCParser.splitArtistAndTitle(from: filename)
         let cleaned = LRCParser.cleanTrackQuery(from: filename)
         searchQuery = cleaned
         searchTask?.cancel()
         searchTask = Task {
-            await performSearch(query: cleaned, parsedArtist: parsed.artist, parsedTitle: parsed.title)
+            await performSearch(
+                query: cleaned,
+                parsedArtist: parsed.artist,
+                parsedTitle: parsed.title,
+                targetDuration: duration,
+                autoSelectSilent: false
+            )
         }
     }
 
@@ -73,7 +103,13 @@ final class LyricsController {
 
         searchTask?.cancel()
         searchTask = Task {
-            await performSearch(query: effectiveQuery, parsedArtist: parsed.artist, parsedTitle: parsed.title)
+            await performSearch(
+                query: effectiveQuery,
+                parsedArtist: parsed.artist,
+                parsedTitle: parsed.title,
+                targetDuration: nil,
+                autoSelectSilent: false
+            )
         }
     }
 
@@ -175,28 +211,38 @@ final class LyricsController {
 
     // MARK: - Multi-Tier Search (LRCLIB Full -> LRCLIB Title Retry -> lyrics.ovh Fallback)
 
-    private func performSearch(query: String, parsedArtist: String?, parsedTitle: String) async {
+    private func performSearch(
+        query: String,
+        parsedArtist: String?,
+        parsedTitle: String,
+        targetDuration: TimeInterval?,
+        autoSelectSilent: Bool
+    ) async {
         isSearching = true
-        errorMessage = nil
+        if !autoSelectSilent {
+            errorMessage = nil
+        }
         defer { isSearching = false }
 
         do {
             // Tier 1a: LRCLIB full cleaned query
-            var usable = try await queryLRCLIB(q: query)
+            var usable = try await queryLRCLIB(q: query, targetDuration: targetDuration)
             guard !Task.isCancelled else { return }
 
             // Tier 1b: If 0 results and we have a distinct title, retry LRCLIB with title only!
             if usable.isEmpty, !parsedTitle.isEmpty, parsedTitle.caseInsensitiveCompare(query) != .orderedSame {
                 Self.logger.info("LRCLIB full query empty; retrying with title '\(parsedTitle, privacy: .public)'")
-                usable = try await queryLRCLIB(q: parsedTitle)
+                usable = try await queryLRCLIB(q: parsedTitle, targetDuration: targetDuration)
                 guard !Task.isCancelled else { return }
             }
 
             if !usable.isEmpty {
                 searchResults = usable
-                showingResults = true
-                if usable.count == 1 {
+                errorMessage = nil
+                if autoSelectSilent || usable.count == 1 {
                     selectResult(usable[0])
+                } else {
+                    showingResults = true
                 }
                 return
             }
@@ -216,31 +262,36 @@ final class LyricsController {
                         timeOffsetSeconds = 0.0
                         showingResults = false
                         searchResults = []
+                        errorMessage = nil
                         Self.logger.info("Loaded plain lyrics fallback from lyrics.ovh")
                         return
                     }
                 }
             }
 
-            // Tier 3: Offer 1-click web search & clipboard paste
-            searchResults = []
-            showingResults = false
-            errorMessage = "未搜到「\(query)」的在线歌词，可去网上复制后一键粘贴"
+            // Tier 3: Offer 1-click web search & clipboard paste (stay quiet if background prefetch)
+            if !autoSelectSilent {
+                searchResults = []
+                showingResults = false
+                errorMessage = "未搜到「\(query)」的在线歌词，可去网上复制后一键粘贴"
+            }
         } catch {
             guard !Task.isCancelled else { return }
-            errorMessage = "搜索歌词失败：\(error.localizedDescription)"
+            if !autoSelectSilent {
+                errorMessage = "搜索歌词失败：\(error.localizedDescription)"
+            }
             Self.logger.error("LRCLIB search failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
-    private func queryLRCLIB(q: String) async throws -> [LRCLibTrack] {
+    private func queryLRCLIB(q: String, targetDuration: TimeInterval?) async throws -> [LRCLibTrack] {
         var components = URLComponents(string: "https://lrclib.net/api/search")
         components?.queryItems = [URLQueryItem(name: "q", value: q)]
         guard let url = components?.url else { return [] }
 
         var request = URLRequest(url: url)
         request.timeoutInterval = 10
-        request.setValue("SingLite/3.1 (https://singlite.local)", forHTTPHeaderField: "User-Agent")
+        request.setValue("SingLite/3.3 (https://singlite.local)", forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -252,6 +303,14 @@ final class LyricsController {
             .filter(\.hasAnyLyrics)
             .sorted { lhs, rhs in
                 if lhs.hasSynced != rhs.hasSynced { return lhs.hasSynced }
+                if let targetDuration, targetDuration > 1,
+                   let ld = lhs.duration, let rd = rhs.duration {
+                    let lDiff = abs(ld - targetDuration)
+                    let rDiff = abs(rd - targetDuration)
+                    if abs(lDiff - rDiff) > 1.5 {
+                        return lDiff < rDiff
+                    }
+                }
                 return false
             }
     }

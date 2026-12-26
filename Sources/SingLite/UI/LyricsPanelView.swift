@@ -16,16 +16,22 @@ struct LyricsPanelView: View {
 
     private var L: AppLanguage { engine.language }
 
-    private var cardBackground: Color {
+    private var mintAccent: Color {
         colorScheme == .dark
-            ? Color(nsColor: .controlBackgroundColor).opacity(0.72)
-            : Color(nsColor: .controlBackgroundColor)
+            ? Color(red: 0.16, green: 0.86, blue: 0.63)
+            : Color(red: 0.05, green: 0.64, blue: 0.45)
+    }
+
+    private var deckBackground: Color {
+        colorScheme == .dark
+            ? Color(white: 0.125)
+            : Color.white.opacity(0.94)
     }
 
     private var cardBorderColor: Color {
         colorScheme == .dark
-            ? Color.white.opacity(0.11)
-            : Color.black.opacity(0.08)
+            ? Color.white.opacity(0.085)
+            : Color.black.opacity(0.075)
     }
 
     private var activeIndex: Int? {
@@ -70,17 +76,11 @@ struct LyricsPanelView: View {
             contentArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(deckBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(cardBorderColor, lineWidth: 1)
-        )
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.06),
-            radius: colorScheme == .dark ? 14 : 10,
-            x: 0,
-            y: 4
         )
         .onChange(of: isSearchFocused) { _, focused in
             engine.isTextInputFocused = focused || showPasteSheet
@@ -135,7 +135,7 @@ struct LyricsPanelView: View {
             if let trackName = engine.backingTrackName {
                 Button(L.t("按伴奏搜", "Match Track")) {
                     isSearchFocused = false
-                    lyrics.searchForBackingTrack(named: trackName)
+                    lyrics.searchForBackingTrack(named: trackName, duration: engine.backingDuration)
                 }
                 .controlSize(.small)
                 .help(L.t("根据当前伴奏文件名自动搜索歌词", "Search lyrics from backing track filename"))
@@ -441,9 +441,9 @@ struct LyricsPanelView: View {
         guard isSynced, let active else {
             return .primary.opacity(0.85)
         }
-        if idx == active { return .primary }
-        if idx < active { return .secondary.opacity(0.45) }
-        return .secondary.opacity(0.75)
+        if idx == active { return mintAccent }
+        if idx < active { return .secondary.opacity(0.42) }
+        return .secondary.opacity(0.76)
     }
 
     private var offsetLabel: String {

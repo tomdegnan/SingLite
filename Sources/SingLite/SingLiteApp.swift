@@ -22,6 +22,35 @@ final class SingLiteAppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let engine else { return .terminateNow }
+        return confirmDiscardUnexportedRecordingIfNeeded(engine: engine) ? .terminateNow : .terminateCancel
+    }
+
+    @MainActor
+    func confirmDiscardUnexportedRecordingIfNeeded(engine: VocalMonitorEngine) -> Bool {
+        guard engine.isRecording || engine.hasUnexportedRecording else {
+            return true
+        }
+        let L = engine.language
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L.t("当前人声录音尚未导出", "Vocal Recording Not Exported")
+        alert.informativeText = L.t(
+            "退出后这段未导出的贴唱人声将会丢失。确定要直接退出吗？",
+            "Your recorded vocal take hasn't been exported yet and will be lost if you quit."
+        )
+        alert.addButton(withTitle: L.t("留在此页", "Keep Open"))
+        alert.addButton(withTitle: L.t("不保存并退出", "Quit Without Exporting"))
+
+        let response = alert.runModal()
+        if response == .alertSecondButtonReturn {
+            engine.hasUnexportedRecording = false
+            return true
+        }
+        return false
+    }
+
     /// Handles bare single-key DAW shortcuts ONLY when no text field / text view has keyboard focus.
     /// Guarantees typing in Lyrics Search, Save Preset, or Paste Lyrics can NEVER trigger shortcuts.
     private func installResponderSafeShortcutMonitor() {
@@ -48,8 +77,13 @@ final class SingLiteAppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
 
-            // Special keys by keyCode: Space (49), Return (36), Left (123), Right (124)
+            // Special keys by keyCode: Space (49), Return (36), Left (123), Right (124), Esc (53)
             switch event.keyCode {
+            case 53: // Escape cancels active pre-record countdown
+                if engine.recordingCountdown != nil {
+                    engine.cancelCountdown()
+                    return nil
+                }
             case 49: // Space
                 guard engine.hasAnyTrackContent, !engine.isRecording else { return nil }
                 engine.toggleTimelinePlayback()
@@ -143,11 +177,11 @@ struct SingLiteApp: App {
                 }
                 .keyboardShortcut("l", modifiers: [.command])
 
-                Button(L.t("撤销裁剪", "Undo Trim")) {
-                    engine.undoTrim()
+                Button(L.t("撤销上一步", "Undo")) {
+                    engine.performUndo()
                 }
                 .keyboardShortcut("z", modifiers: [.command])
-                .disabled(!engine.canUndoTrim || engine.isRecording)
+                .disabled(!engine.canUndo || engine.isRecording)
 
                 Divider()
 
